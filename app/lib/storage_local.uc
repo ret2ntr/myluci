@@ -159,7 +159,10 @@ function scan(force) {
 			if (device==diskdev) d.protected=true;
 			for (let v in d.volumes) if (device==v.dev) d.protected=true;
 		}
-		for (let v in d.volumes) if (d.protected) v.protected=true;
+		for (let v in d.volumes) {
+			v.share_pin_only=v.protected && !d.protected;
+			if (d.protected) v.protected=true;
+		}
 		// A panel SMB bind pins its own partition and prevents whole-drive eject.
 		// Other data partitions on the same drive remain independently usable.
 		if (shared) d.protected=true;

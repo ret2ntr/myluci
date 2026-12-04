@@ -88,7 +88,8 @@ function record(id,table) {
 	if (!mount || !(mount.type in specs[item.protocol].types) ||
 	    (item.number && item.number!=mount.number)) return null;
 	return {id,protocol:item.protocol,host:item.host,port:item.port,path:item.path,
-		target,number:item.number ? mount.number : null,dev:mount.dev,readonly:!!(item.readonly || mount.readonly)};
+		target,number:item.number ? mount.number : null,instance:item.instance ?? null,
+		dev:mount.dev,readonly:!!(item.readonly || mount.readonly)};
 }
 export function resolve_remote(id) { return record(id,mount_table()); };
 export function list_remote() {
@@ -263,6 +264,10 @@ function mount(p) {
 	if (!table) return file_error();
 	if (table[req.target] || table[legacy+'/'+req.id]) return fail('此网络路径已挂载');
 	if (table[base] || !dir('/mnt',0755) || !dir(base,0755)) return file_error();
+	// Linux can immediately reuse a mount ID when reconnecting the same path.
+	let random=fs.open('/dev/urandom','re'), bytes=random?.read(16);
+	random?.close();
+	if (length(bytes)!=16) return file_error();
 	let created=fs.mkdir(req.target,0700), st=fs.lstat(req.target);
 	if (st?.type!='directory' || st.uid!=0 || (st.mode & 0077)) return file_error();
 	let directory=sprintf('%d:%d:%d',st.dev.major,st.dev.minor,st.ino);
@@ -274,7 +279,7 @@ function mount(p) {
 		    contents==null || length(contents)) return file_error();
 	}
 	let item={id:req.id,host:req.host,port:req.port,protocol:req.protocol,path:req.path,
-		readonly:req.readonly,target:req.target,directory};
+		readonly:req.readonly,target:req.target,directory,instance:hexenc(bytes)};
 	if (!atomic_file(meta,sprintf('%J',item))) {
 		if (created) fs.rmdir(req.target);
 		return file_error();
@@ -297,12 +302,13 @@ function mount(p) {
 	fs.unlink(meta); fs.rmdir(req.target);
 	return result.ok?fail('无法连接，请检查地址、路径和权限'):result;
 }
-function unmount(id,number) {
+function unmount(id,number,instances) {
 	let guard=lock_remote_mounts();
 	if (!guard) return fail('网络挂载正在操作，请稍后重试');
 	let item=record(id,mount_table());
 	if (!item) return fail('找不到此网络挂载');
-	if (number!=null && item.number!==number) return fail('网络挂载已变化，请返回列表重新选择。');
+	if ((number!=null && item.number!==number) || (length(instances) && item.instance!==instances[0]))
+		return fail('网络挂载已变化，请返回列表重新选择。');
 	if (network_share_recorded(item)) return fail('请先关闭这个网络盘的 SMB 共享');
 	let dav=item.protocol in ['webdavs','webdav'], pidfile, pid;
 	if (dav) {
@@ -331,4 +337,7 @@ function unmount(id,number) {
 	return {ok:true};
 }
 export function start_remote_mount(p,callback) { return uloop.task(()=>mount(p),callback); };
-export function start_remote_unmount(id,callback,number) { return uloop.task(()=>unmount(id,number),callback); };
+// Earlier callers omit the instance. A selected legacy mount explicitly passes null.
+export function start_remote_unmount(id,callback,number,...instances) {
+	return uloop.task(()=>unmount(id,number,instances),callback);
+};

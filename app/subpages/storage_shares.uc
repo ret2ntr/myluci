@@ -9,6 +9,10 @@ import { storage_list, size_text } from '../lib/storage_view.uc';
 
 let ctx,list,worker,timer,active,attachments,stamp,last_read,changed;
 
+function recorded_state(s) {
+	return s.closing ? '已停止新连接' : (s.active ? '已共享' : '共享已中断');
+}
+
 function read_shares() {
 	let disks=[];
 	for (let disk in local_storage().disks) {
@@ -16,7 +20,7 @@ function read_shares() {
 		for (let v in disk.volumes) {
 			let state=v.path ? '未共享' : '未挂载';
 			if (share_recorded(v))
-				state=share_status(v).active ? '已共享' : '共享已中断';
+				state=recorded_state(share_status(v));
 			push(volumes,{id:v.id,key:v.key,label:v.label,fs:v.fs,size:v.size,state});
 		}
 		push(disks,{id:disk.id,key:disk.key,model:disk.model,volumes});
@@ -32,7 +36,7 @@ function read_shares() {
 			counts[item.title]=(counts[item.title] ?? 0)+1;
 			item.label=protocols[item.protocol] || item.protocol;
 			item.state='未共享';
-			if (share_remote_recorded(item)) item.state=share_remote_status(item).active ? '已共享' : '共享已中断';
+			if (share_remote_recorded(item)) item.state=recorded_state(share_remote_status(item));
 		}
 		for (let item in network) item.duplicate=counts[item.title]>1;
 	}
@@ -43,8 +47,8 @@ function open_volume(disk,volume) {
 	return ()=>ctx.open('storage_share',{disk,volume,changed});
 }
 
-function open_network(remote,number,duplicate) {
-	return ()=>ctx.open('storage_share',{remote,number,duplicate,changed});
+function open_network(item) {
+	return ()=>ctx.open('storage_share',{remote:item.id,number:item.number,instance:item.instance,duplicate:item.duplicate,changed});
 }
 
 function state_color(state) {
@@ -89,7 +93,7 @@ function draw(snapshot) {
 	for (let item in snapshot.network) {
 		let info=item.label+' · '+t(item.readonly ? '只读' : '读写');
 		if (item.duplicate) info+=' · '+(item.number ? '#'+item.number : substr(item.id,-8));
-		list.item(item.title,info,open_network(item.id,item.number,item.duplicate),t(item.state),state_color(item.state));
+		list.item(item.title,info,open_network(item),t(item.state),state_color(item.state));
 	}
 }
 

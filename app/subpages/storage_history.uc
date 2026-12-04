@@ -52,7 +52,7 @@ draw=function() {
 	if (disk) {
 		list.item(name(disk),size_text(disk.size),null,connection(disk));
 		if (counts[name(disk)]>1) list.note(disk.id);
-		list.note(t('将清除这块硬盘的记录和已记住的 SMB 用户名。盘内文件会保留。'));
+		list.note(t('将清除这块硬盘的记录和已记住的 SMB 用户名、密码。盘内文件会保留。'));
 		list.item(t('确认忘记'),name(disk),forget(disk.id),'›',C.gold);
 		list.item(t('取消'),'',choose(null));
 		for (let volume in disk.volumes ?? [])
