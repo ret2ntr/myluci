@@ -1,4 +1,5 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 import { C, header, label, row, scroller } from '../lib/console.uc';
 
 function build(parent,ctx) {
@@ -17,9 +18,9 @@ function build(parent,ctx) {
 	for (let opt in p.options) {
 		let selected=opt.value===p.value;
 		row(body,ctx,y,opt.label,opt.detail ?? '',select(opt.value),{
-			h:43,tag:selected?'当前':'',tone:selected?C.mint:C.ink});
+			h:43,tag:selected?t('当前'):'',tone:selected?C.mint:C.ink});
 		y+=47;
 	}
-	if (!length(p.options)) label(body,10,16,270,27,'暂无可用选项',17,C.muted);
+	if (!length(p.options)) label(body,10,16,270,27,t('暂无可用选项'),17,C.muted);
 }
 return {build};

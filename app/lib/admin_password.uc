@@ -1,4 +1,5 @@
 'use strict';
+import { t } from './i18n.uc';
 
 import * as fs from 'fs';
 import * as ubus from 'ubus';
@@ -65,7 +66,7 @@ function policy_error(value,policy) {
 		let byte=ord(value,i);
 		if ((byte & 0xc0)!=0x80) count+=byte>=0xf0?2:1;
 	}
-	if (count<minimum) return sprintf('新密码至少需要 %d 个字符',minimum);
+	if (count<minimum) return t('新密码至少需要 %d 个字符',minimum);
 	if (enabled(policy.digits) && !match(value,/[0-9]/)) return '新密码须包含数字';
 	if (enabled(policy.uc_lc) && (!match(value,/[a-z]/) || !match(value,/[A-Z]/)))
 		return '新密码须包含大小写字母';

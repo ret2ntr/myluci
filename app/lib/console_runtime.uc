@@ -9,6 +9,9 @@ import * as lv from 'lv';
 import * as uci from 'uci';
 import * as uloop from 'uloop';
 import { writefile, glob, readfile } from 'fs';
+import { init_language } from './i18n.uc';
+import { EN as SYSTEM_EN } from './i18n_system.uc';
+import { EN as WIFI_EN } from './i18n_wifi.uc';
 import { monotonic, sampler_awake } from 'lvgl.sampler';
 import { view_lock, view_wake, view_pin, activity_watch, wake_watch,
 	 defer_watch, idle_watch, brightness_watch,
@@ -135,7 +138,9 @@ function brightness_save() {
 function settings_read() {
 	let cursor = uci.cursor();
 
-	if (!cursor.load(app_config))
+	let loaded = cursor.load(app_config);
+	init_language(loaded ? cursor.get(app_config,'@panel[0]','language') : null,SYSTEM_EN,WIFI_EN);
+	if (!loaded)
 		return;
 
 	let lock = +cursor.get(app_config, '@panel[0]', 'auto_lock');

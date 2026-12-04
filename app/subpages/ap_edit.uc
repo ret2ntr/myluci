@@ -1,8 +1,9 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 
 import { C, header, label, scroller, row, act } from '../lib/console.uc';
 import { get_ap, save_ap, radio_options, wifi_key_valid } from '../lib/ap_config.uc';
-import { band_title, security_names, width_title, power, preference, notice, enable_hotspot } from '../lib/ap_form.uc';
+import { band_title, security_title, width_title, power, preference, notice, enable_hotspot } from '../lib/ap_form.uc';
 
 let ctx,body,section,original,changes={},advanced=false,message='',tab;
 let refresh;
@@ -27,7 +28,7 @@ function edit_text(key,title,require_key) {
 function picker(title,options,current,accept) { ctx.open('ap_pick',{title,options,value:current,accept}); }
 function choose_security() {
 	let modes=original.band=='6g'?['sae','owe']:['sae-mixed','sae','psk2','owe','none'];
-	picker('加密方式',map(modes,v => ({value:v,label:security_names[v]})),value('encryption'),v => {
+	picker(t('加密方式'),map(modes,v => ({value:v,label:security_title(v)})),value('encryption'),v => {
 		change('encryption',v);
 		if (v in ['none','owe']) {changes.allow_open=true; delete changes.key;}
 		else delete changes.allow_open;
@@ -45,9 +46,9 @@ function set_enabled(on) {
 function choose_radio(key) {
 	let cap=radio_options(section,null,changes), channel=key=='channel';
 	let choices=channel?cap.channels:cap.htmodes;
-	if (!length(choices)) {message=cap.error ?? '此频段没有可用选项';ctx.defer(refresh);return;}
-	picker(channel?'选择信道':'选择带宽',map(choices,v => ({
-		label:channel?(v=='auto'?'自动选择':'信道 '+v):width_title(v),value:v
+	if (!length(choices)) {message=cap.error ?? t('此频段没有可用选项');ctx.defer(refresh);return;}
+	picker(channel?t('选择信道'):t('选择带宽'),map(choices,v => ({
+		label:channel?(v=='auto'?t('自动选择'):t('信道 %s',v)):width_title(v),value:v
 	})),value(key),v => change(key,v));
 }
 function save() {
@@ -55,11 +56,11 @@ function save() {
 	if (!length(changes)) {ctx.back();return;}
 	if (value('encryption') in ['psk2','sae','sae-mixed'] && !key_ready() &&
 	    ('encryption' in changes || 'key' in changes || changes.enabled)) {
-		edit_text('key','设置连接密码',true);
+		edit_text('key',t('设置连接密码'),true);
 		return;
 	}
 	let result=save_ap(section,changes,original);
-	if (!result?.ok) {message=result?.error ?? '热点设置保存失败';refresh();return;}
+	if (!result?.ok) {message=result?.error ?? t('热点设置保存失败');refresh();return;}
 	changes={};
 	if (result.warning) {original=get_ap(section);message=result.warning;refresh();return;}
 	ctx.back();
@@ -69,35 +70,35 @@ refresh=function() {
 	body.clean();
 	let y=notice(body,message);
 	if (!original) {notice(body,'Hotspot unavailable');return;}
-	tab.label.text(advanced?'基本':'高级');
+	tab.label.text(advanced?t('基本'):t('高级'));
 	if (ctx.params.discriminator) {
-		label(body,8,y,282,22,'配置 · '+ctx.params.discriminator,15,C.muted);
+		label(body,8,y,282,22,t('配置 · %s',ctx.params.discriminator),15,C.muted);
 		y+=26;
 	}
 	if (advanced) {
-		preference(body,ctx,0,y,'隐藏名称',value('hidden'),toggle('hidden'));
-		preference(body,ctx,151,y,'隔离客户端',value('isolate'),toggle('isolate'));
-		row(body,ctx,y+63,'无线信道',value('channel')=='auto'?'自动选择':'信道 '+value('channel'),
-			() => choose_radio('channel'),{tag:'整个频段',h:54});
-		row(body,ctx,y+122,'信道带宽',width_title(value('htmode')),() => choose_radio('htmode'),
-			{tag:'整个频段',h:54});
+		preference(body,ctx,0,y,t('隐藏名称'),value('hidden'),toggle('hidden'));
+		preference(body,ctx,151,y,t('隔离客户端'),value('isolate'),toggle('isolate'));
+		row(body,ctx,y+63,t('无线信道'),value('channel')=='auto'?t('自动选择'):t('信道 %s',value('channel')),
+			() => choose_radio('channel'),{tag:t('整个频段'),h:54});
+		row(body,ctx,y+122,t('信道带宽'),width_title(value('htmode')),() => choose_radio('htmode'),
+			{tag:t('整个频段'),h:54});
 	} else {
-		power(body,ctx,y,'热点开关',value('enabled'),set_enabled);
-		row(body,ctx,y+44,'热点名称',value('ssid'),() => edit_text('ssid','热点名称'),{h:45});
-		row(body,ctx,y+93,'加密方式',security_names[value('encryption')] ?? value('encryption'),choose_security,{h:44});
+		power(body,ctx,y,t('热点开关'),value('enabled'),set_enabled);
+		row(body,ctx,y+44,t('热点名称'),value('ssid'),() => edit_text('ssid',t('热点名称')),{h:45});
+		row(body,ctx,y+93,t('加密方式'),security_title(value('encryption')),choose_security,{h:44});
 		if (value('encryption') in ['psk2','sae','sae-mixed']) {
 			let ready=key_ready();
-			let detail=ready ? ('key' in changes?'新密码待保存':'已设置 · 点按修改') :
-				('key' in changes || original.has_key?'当前加密方式需要新密码':'设置连接密码');
-			row(body,ctx,y+141,'连接密码',detail,() => edit_text('key','连接密码',!ready),{h:44});
+			let detail=ready ? ('key' in changes?t('新密码待保存'):t('已设置 · 点按修改')) :
+				('key' in changes || original.has_key?t('当前加密方式需要新密码'):t('设置连接密码'));
+			row(body,ctx,y+141,t('连接密码'),detail,() => edit_text('key',t('连接密码'),!ready),{h:44});
 		}
 	}
 };
 function build(parent,context) {
 	ctx=context; section=ctx.params.id; original=get_ap(section);
-	header(parent,original?band_title(original.band):'热点');
-	tab=act(parent,ctx,145,4,65,35,'高级',() => {advanced=!advanced;ctx.defer(refresh);},'soft');
-	act(parent,ctx,215,4,65,35,'保存',() => ctx.defer(save),'primary');
+	header(parent,original?band_title(original.band):t('热点'));
+	tab=act(parent,ctx,140,4,70,35,t('高级'),() => {advanced=!advanced;ctx.defer(refresh);},'soft');
+	act(parent,ctx,215,4,65,35,t('保存'),() => ctx.defer(save),'primary');
 	body=scroller(parent,ctx,12,46,296,188);
 }
 return {build,enter:refresh};

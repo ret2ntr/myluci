@@ -2,17 +2,17 @@
 
 import * as lv from 'lv';
 import { C, box, label, header, act, set_text } from '../lib/console.uc';
+import { t } from '../lib/i18n.uc';
 
 const network = [ 'qrcodes', 'clients', 'traffic', 'wifi', 'radio' ];
-const device = [ 'interfaces', 'ports', 'system', 'brightness', 'reboot', 'weather' ];
-const excluded = [ 'home', 'tools', 'hotspot', 'repeater', 'panelsettings', 'wifitoggles' ];
+const device = [ 'interfaces', 'ports', 'system', 'weather' ];
+const excluded = [ 'home', 'tools', 'hotspot', 'repeater', 'panelsettings', 'wifitoggles', 'brightness', 'reboot' ];
 const names = {
 	qrcodes:['热点二维码','扫码连接 Wi-Fi'], clients:['已连设备','信号与地址'],
 	traffic:['流量监测','下载与上传'], wifi:['无线网络','SSID 与频段'],
 	radio:['无线电状态','信道与带宽'],
 	interfaces:['网络接口','IPv4 / IPv6'], ports:['物理端口','链路与速率'],
-	system:['系统状态','温度与负载'], brightness:['屏幕亮度','调节背光'],
-	reboot:['重启设备','重启前确认'], weather:['当地天气','实况与预报'],
+	system:['系统状态','温度与负载'], weather:['当地天气','实况与预报'],
 	touch:['触摸测试','检查触点'], fonts:['字体预览','显示字样'], colours:['颜色测试','检查色彩']
 };
 const titles = ['网络','设备'];
@@ -41,7 +41,7 @@ function build(parent, ctx) {
 	let current = length(groups[0]) || !length(groups[1]) ? 0 : 1;
 	let pages = [0,0], tabs = [], cells = [], prev, next, position, empty;
 	box(parent, 0, 0, 320, 240, C.bg, 0);
-	header(parent, '更多工具');
+	header(parent, t('更多工具'));
 
 	function paint() {
 		let items = groups[current], page = pages[current], accent = accents[current];
@@ -62,11 +62,11 @@ function build(parent, ctx) {
 			cell.button.obj.hidden(!entry);
 			cell.entry = entry;
 			if (!entry) continue;
-			let words = names[entry.name] ?? [entry.title || entry.name, ''];
+			let words = names[entry.name];
 			cell.mark.style({bg_color:accent});
-			cell.name.set({y:words[1] ? 1 : 12});
-			set_text(cell.name, words[0], 17);
-			set_text(cell.detail, words[1], 13);
+			cell.name.set({y:words ? 1 : 12});
+			set_text(cell.name, words ? t(words[0]) : (entry.title || entry.name), 17);
+			set_text(cell.detail, words ? t(words[1]) : '', 13);
 		}
 	}
 
@@ -92,14 +92,14 @@ function build(parent, ctx) {
 	position.style({text_align:lv.TEXT_ALIGN_CENTER});
 	next = act(parent, ctx, 234, 4, 42, 35, '›', () => change_page(1), 'soft');
 	for (let i = 0; i < 2; i++)
-		push(tabs, act(parent, ctx, 12+i*151, 42, 145, 34, titles[i], choose_tab(i), 'soft'));
-	empty = label(parent, 18, 100, 280, 28, '当前没有可用工具', 15, C.muted);
+		push(tabs, act(parent, ctx, 12+i*151, 42, 145, 34, t(titles[i]), choose_tab(i), 'soft'));
+	empty = label(parent, 18, 100, 280, 28, t('当前没有可用工具'), 15, C.muted);
 	for (let i = 0; i < 6; i++) {
 		let x = 12+(i%2)*151, y = 82+int(i/2)*52;
 		let tile = act(parent, ctx, x, y, 145, 46, '', open_cell(i));
 		let mark = box(tile.obj, 9, 11, 3, 24, C.mint, 2);
-		let name = label(tile.obj, 19, 1, 120, 25, '', 17, C.ink);
-		let detail = label(tile.obj, 19, 24, 120, 21, '', 13, C.muted);
+		let name = label(tile.obj, 19, 1, 124, 25, '', 17, C.ink);
+		let detail = label(tile.obj, 19, 24, 124, 21, '', 13, C.muted);
 		push(cells, {button:tile,mark,name,detail});
 	}
 	paint();

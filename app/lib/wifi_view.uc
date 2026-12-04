@@ -1,4 +1,5 @@
 'use strict';
+import { t } from './i18n.uc';
 import * as uci from 'uci';
 import { C, label, row } from './console.uc';
 import { band_title, localized, enable_hotspot } from './ap_form.uc';
@@ -35,7 +36,7 @@ function format_bands(raw,mlo) {
 		let name=band_title(band);
 		if (name && !(name in bands)) push(bands,name);
 	}
-	let desc=length(bands)?join(' + ',sort(bands)):'频段未知';
+	let desc=length(bands)?join(' + ',sort(bands)):t('频段未知');
 	return mlo?'MLO · '+desc:desc;
 }
 export function mlo_band(m) {
@@ -75,10 +76,10 @@ export function describe_aps(items) {
 			if (other.band==item.band) same_band=true;
 		}
 		let radio=type(item.radio)=='array'?join(' + ',item.radio):item.radio;
-		item.discriminator=same_band?(item.section || item.ifname || radio || '配置不明确'):'';
+		item.discriminator=same_band?(item.section || item.ifname || radio || t('配置不明确')):'';
 		item.caption=item.band+(item.discriminator?' · '+item.discriminator:'');
 		let prefix=same_name?((index(item.band,'MLO · ')==0?'MLO':item.band)+' · '):'';
-		item.title=prefix+(item.ssid || '未命名热点');
+		item.title=prefix+(item.ssid || t('未命名热点'));
 	}
 	return items;
 };
@@ -89,7 +90,7 @@ export function editable_records(aps,mlo) {
 	return describe_aps(items);
 };
 export function security(n) {
-	return n.security=='Open'?'开放网络':(n.security || '未知加密');
+	return n.security=='Open'?t('开放网络'):(n.security || t('未知加密'));
 };
 export function network_records(state,cursor) {
 	let c=cursor ?? uci.cursor();
@@ -99,7 +100,7 @@ export function network_records(state,cursor) {
 	})));
 };
 export function network_caption(state,n) {
-	return find_record(network_records(state),identity(n))?.caption ?? '频段未知';
+	return find_record(network_records(state),identity(n))?.caption ?? t('频段未知');
 };
 
 // Read-only network and sharing lists refresh only when visible information changes.
@@ -113,14 +114,14 @@ export function net_list(ctx,body,share) {
 		for (let i=0;i<length(items);i++) {
 			let item=items[i];
 			let detail=item.caption+' · '+item.security;
-			if (!share && item.up) detail+=' · '+item.clients+' 台设备';
+			if (!share && item.up) detail+=' · '+t('%d 台设备',item.clients);
 			row(body,ctx,i*51,item.title,detail,
 				() => ctx.open(share?'qr':'ssid',item.params),{h:47,full_detail:true,
-					tag:share?'显示码':(item.up?'广播中':'已关闭'),tone:item.up?C.mint:C.muted});
+					tag:share?t('显示码'):(item.up?t('广播中'):t('已关闭')),tone:item.up?C.mint:C.muted});
 		}
 		if (!length(items)) {
-			label(body,12,12,270,24,share?'没有可分享的热点':'暂无无线热点',17,C.ink);
-			if (share) label(body,12,42,276,24,'启用热点后，可在这里显示连接码。',15,C.muted);
+			label(body,12,12,270,24,share?t('没有可分享的热点'):t('暂无无线热点'),17,C.ink);
+			if (share) label(body,12,42,276,24,t('启用热点后，可在这里显示连接码。'),15,C.muted);
 		}
 	};
 };
@@ -129,23 +130,23 @@ export function net_list(ctx,body,share) {
 export function switch_record(ctx,id,on,report) {
 	if (id=='panel_mlo_ap') {
 		let m=mlo_state();
-		if (!m.exists) {report('此 MLO 配置请在 LuCI 管理');return;}
+		if (!m.exists) {report(t('此 MLO 配置请在 LuCI 管理'));return;}
 		function apply_mlo(patch) {
 			let msg=save_mlo(patch,m);
 			report(msg?localized(msg):'');
 		}
 		if (on && !m.has_key)
-			ctx.open('ap_text',{kind:'key',title:'设置连接密码',require_key:true,submit_label:'启用',
+			ctx.open('ap_text',{kind:'key',title:t('设置连接密码'),require_key:true,submit_label:t('启用'),
 				accept:key => apply_mlo({enabled:true,key})});
 		else ctx.defer(() => apply_mlo({enabled:on}));
 		return;
 	}
 	let ap=get_ap(id);
-	if (!ap) {report('此无线配置请在 LuCI 管理');return;}
+	if (!ap) {report(t('此无线配置请在 LuCI 管理'));return;}
 	function apply(patch) {
 		let result=save_ap(id,patch,ap);
 		report(result.ok?localized(result.warning ?? ''):localized(result.error));
 	}
-	if (on) enable_hotspot(ctx,ap,apply,'启用');
+	if (on) enable_hotspot(ctx,ap,apply,t('启用'));
 	else ctx.defer(() => apply({enabled:false}));
 };

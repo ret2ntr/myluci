@@ -1,4 +1,5 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 
 import * as lv from 'lv';
 import { on_tap, C, box, label, act, set_text } from '../lib/console.uc';
@@ -45,11 +46,11 @@ function uplink() {
 		if (!routed && (wan || wireless) && addr) score = 10000000 + int(net.metric ?? 0);
 		if (score >= best) continue;
 		best = score;
-		let kind = wireless ? '无线中继' : (wan ? 'WAN' : name);
-		let title = routed ? (wireless ? '无线中继已连接' : (wan ? 'WAN 已连接' : '上行已连接')) : '上行接口就绪';
+		let kind = wireless ? t('无线中继') : (wan ? 'WAN' : name);
+		let title = t(routed ? (wireless ? '无线中继已连接' : (wan ? 'WAN 已连接' : '上行已连接')) : '上行接口就绪');
 		chosen = { title, info: addr ?? kind, routed };
 	}
-	return chosen ?? { title:'上行未连接', info:'可使用网线或无线中继', routed:false };
+	return chosen ?? { title:t('上行未连接'), info:t('可使用网线或无线中继'), routed:false };
 }
 
 function update(source) {
@@ -119,20 +120,20 @@ function build(parent, ctx) {
 
 	let hero = box(parent, 10, 40, 300, 77, C.panel, 12);
 	lamp = box(hero, 12, 12, 7, 7, C.gold, 4);
-	label(hero, 26, 5, 120, 22, '网络上行 ›', 13, C.muted);
+	label(hero, 26, 5, 120, 22, t('网络上行 ›'), 13, C.muted);
 	headline = label(hero, 11, 25, 194, 31, '', 21, C.ink);
 	detail = label(hero, 12, 54, 194, 21, '', 13, C.muted);
 	box(hero, 207, 13, 1, 51, C.rule, 0);
-	label(hero, 220, 8, 78, 21, '无线终端 ›', 13, C.muted);
+	label(hero, 220, 8, 78, 21, t('无线终端 ›'), 13, C.muted);
 	client_count = label(hero, 218, 30, 77, 41, '', 28, C.mint);
 	let targets=map(ctx.root_entries,entry => entry.name);
 	hit(hero,ctx,0,207,() => ctx.go_root(last.routed && 'interfaces' in targets ? 'interfaces' : 'repeater'));
 	if ('clients' in targets) hit(hero,ctx,209,91,() => ctx.go_root('clients'));
 
-	tile(parent, ctx, 10, 124, 'hotspot', '本机热点', 'primary', C.bg, C.mint);
-	tile(parent, ctx, 163, 124, 'repeater', '无线中继', 'soft', C.gold, C.raised);
-	tile(parent, ctx, 10, 182, 'panelsettings', '设备设置', null, C.ink, C.panel);
-	tile(parent, ctx, 163, 182, 'tools', '更多工具', null, C.ink, C.panel);
+	tile(parent, ctx, 10, 124, 'hotspot', t('本机热点'), 'primary', C.bg, C.mint);
+	tile(parent, ctx, 163, 124, 'repeater', t('无线中继'), 'soft', C.gold, C.raised);
+	tile(parent, ctx, 10, 182, 'panelsettings', t('设备设置'), null, C.ink, C.panel);
+	tile(parent, ctx, 163, 182, 'tools', t('更多工具'), null, C.ink, C.panel);
 }
 
 function enter() {

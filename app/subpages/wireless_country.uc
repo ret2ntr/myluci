@@ -1,4 +1,6 @@
 'use strict';
+import { t, language } from '../lib/i18n.uc';
+import { EN_REGIONS } from '../lib/i18n_wifi.uc';
 import * as lv from 'lv';
 import { C, act, box, header, label, row, scroller, set_text } from '../lib/console.uc';
 import { band_title } from '../lib/ap_form.uc';
@@ -55,9 +57,11 @@ const names={
 let ctx,body,title,nav,original,stage,letter,selected,message,busy,active;
 let render;
 
+function region_name(code) { return language()=='en' ? EN_REGIONS[code] : names[code]; }
 function region(code,empty) {
 	if (!code) return empty;
-	return names[code]?code+' · '+names[code]:code;
+	let name=region_name(code);
+	return name?code+' · '+name:code;
 }
 function read() {
 	try { original=country_state(); } catch(e) { original=null; }
@@ -82,38 +86,38 @@ function note(parent,y,text) {
 
 function overview() {
 	let list=scroller(body,ctx,12,0,296,143),y=0;
-	let status=message || original.error;
+	let status=message || (original.error ? t(original.error) : '');
 	if (status) {note(list,y,status);y+=46;}
-	let cfg=original.mixed?'各无线设备设置不同':region(original.configured,'未指定');
-	let effective=original.effective_mixed?'各无线设备规则不同':region(original.effective,'驱动未报告');
-	row(list,ctx,y,'已配置地区',cfg,null,{h:44});
-	row(list,ctx,y+48,'当前生效地区',effective,null,{h:44});
+	let cfg=original.mixed?t('各无线设备设置不同'):region(original.configured,t('未指定'));
+	let effective=original.effective_mixed?t('各无线设备规则不同'):region(original.effective,t('驱动未报告'));
+	row(list,ctx,y,t('已配置地区'),cfg,null,{h:44});
+	row(list,ctx,y+48,t('当前生效地区'),effective,null,{h:44});
 	y+=96;
 	if (original.mixed || original.effective_mixed) {
 		for (let radio in original.radios) {
 			let name=radio.id+(radio.band?' · '+band_title(radio.band):'');
-			row(list,ctx,y,name,'配置 '+(radio.country || '未指定')+' · 生效 '+(radio.effective || '未报告'),null,{h:44});
+			row(list,ctx,y,name,t('配置 %s · 生效 %s',radio.country || t('未指定'),radio.effective || t('未报告')),null,{h:44});
 			y+=48;
 		}
 	}
 	for (let domain in original.domains) {
-		let scope=domain.scope=='global'?'全局规则':domain.scope;
-		row(list,ctx,y,scope,region(domain.country,'未报告'),null,{h:44});
+		let scope=domain.scope=='global'?t('全局规则'):domain.scope;
+		row(list,ctx,y,scope,region(domain.country,t('未报告')),null,{h:44});
 		y+=48;
 	}
 	if (length(original.radios) && length(original.codes))
-		act(body,ctx,12,150,296,41,'选择国家或地区',() => go('index'),'primary');
-	else label(body,16,161,286,23,'暂无可设置的地区',15,C.muted);
+		act(body,ctx,12,150,296,41,t('选择国家或地区'),() => go('index'),'primary');
+	else label(body,16,161,286,23,t('暂无可设置的地区'),15,C.muted);
 }
 function start_letter(prefix) {
 	return () => {letter=prefix;go('list');};
 }
 function alphabet() {
-	label(body,13,1,295,23,'选择设备实际所在的国家或地区',15,C.ink);
+	label(body,13,1,295,23,t('选择设备实际所在的国家或地区'),15,C.ink);
 	let shortcuts=filter(['CN','DE','US'],code => code in original.codes);
 	for (let i=0;i<length(shortcuts);i++) {
 		let code=shortcuts[i];
-		act(body,ctx,12+i*100,29,96,37,region(code),pick(code),'soft');
+		act(body,ctx,12+i*100,29,96,37,language()=='en'?region_name(code):region(code),pick(code),'soft');
 	}
 	let initials=[];
 	for (let code in original.codes) {
@@ -131,8 +135,11 @@ function country_list() {
 	let list=scroller(body,ctx,12,0,296,193),y=0;
 	for (let code in original.codes) {
 		if (substr(code,0,1)!=letter) continue;
-		row(list,ctx,y,names[code] || code,'',pick(code),{h:39,tag:code});
-		y+=43;
+		let name=region_name(code) || code;
+		let wrap=language()=='en' && length(name)>22;
+		let height=wrap?56:39;
+		row(list,ctx,y,name,'',pick(code),{h:height,tag:code,wrap_title:wrap});
+		y+=height+4;
 	}
 }
 function commit() {
@@ -142,8 +149,8 @@ function commit() {
 		if (!active) return;
 		let reply;
 		try { reply=save_country(selected,original); } catch(e) {}
-		message=reply?.ok ? (reply.warning || (reply.reloaded?'已请求无线重载，可刷新查看生效地区':'地区设置未改变'))
-			: (reply?.error || '地区设置保存失败');
+		message=reply?.ok ? (reply.warning ? t(reply.warning) : (reply.reloaded?t('已请求无线重载，可刷新查看生效地区'):t('地区设置未改变')))
+			: t(reply?.error || '地区设置保存失败');
 		if (reply?.state) original=reply.state; else read();
 		busy=false;selected=null;stage='overview';
 		render();
@@ -152,17 +159,17 @@ function commit() {
 function confirmation() {
 	let configured=!original.mixed && original.configured==selected;
 	let card=box(body,12,2,296,59,C.panel,8);
-	label(card,12,3,271,21,configured?'已配置地区':'新地区',15,C.muted);
-	label(card,12,25,271,30,region(selected),21,C.ink);
+	label(card,12,3,271,21,configured?t('已配置地区'):t('新地区'),15,C.muted);
+	label(card,12,25,271,30,region(selected),21,C.ink).long_mode(lv.LABEL_LONG_SCROLL);
 	if (configured && !original.effective_mixed && original.effective==selected) {
-		label(body,17,78,287,27,'此地区设置已生效',17,C.ink);
-		act(body,ctx,12,150,296,41,'返回概览',() => go('overview'),'soft');
+		label(body,17,78,287,27,t('此地区设置已生效'),17,C.ink);
+		act(body,ctx,12,150,296,41,t('返回概览'),() => go('overview'),'soft');
 		return;
 	}
-	label(body,16,72,288,25,configured?'将重新加载此地区的无线规则。':'将应用到全部无线设备并重载 Wi-Fi。',15,C.ink);
-	label(body,16,100,288,25,'正在使用的热点或中继可能短暂断开。',15,C.gold);
-	act(body,ctx,12,150,96,41,'取消',() => go('overview'),'soft');
-	act(body,ctx,115,150,193,41,'确认并重载',commit,'primary');
+	label(body,16,72,288,25,configured?t('将重新加载此地区的无线规则。'):t('将应用到全部无线设备并重载 Wi-Fi。'),15,C.ink);
+	label(body,16,100,288,25,t('正在使用的热点或中继可能短暂断开。'),15,C.gold);
+	act(body,ctx,12,150,96,41,t('取消'),() => go('overview'),'soft');
+	act(body,ctx,115,150,193,41,t('确认并重载'),commit,'primary');
 }
 function header_action() {
 	if (busy) return;
@@ -172,8 +179,8 @@ function header_action() {
 render=function() {
 	if (!active) return;
 	body.clean();
-	set_text(title,({overview:'无线地区',index:'选择地区',list:letter+' · 选择地区',confirm:'确认地区'})[stage],21);
-	nav.label.text(({overview:'刷新',index:'概览',list:'字母索引',confirm:'重新选择'})[stage]);
+	set_text(title,({overview:t('无线地区'),index:t('选择地区'),list:t('%s · 选择地区',letter),confirm:t('确认地区')})[stage],21);
+	nav.label.text(({overview:t('刷新'),index:t('概览'),list:t('字母索引'),confirm:t('重新选择')})[stage]);
 	if (stage=='overview') overview();
 	else if (stage=='index') alphabet();
 	else if (stage=='list') country_list();
@@ -182,8 +189,8 @@ render=function() {
 function build(parent,context) {
 	ctx=context;active=true;busy=false;stage='overview';message='';selected=null;
 	read();
-	title=header(parent,'无线地区');
-	nav=act(parent,ctx,202,4,79,35,'刷新',header_action,'soft');
+	title=header(parent,t('无线地区'));
+	nav=act(parent,ctx,202,4,79,35,t('刷新'),header_action,'soft');
 	body=box(parent,0,42,320,198,C.bg,0);
 	render();
 }

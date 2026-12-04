@@ -1,4 +1,5 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 import { bars_new, bar_scaled } from 'lvgl.widget';
 import { rate_fmt } from 'lvgl.rate';
 import { C, box, label, header } from '../lib/console.uc';
@@ -21,9 +22,9 @@ function refresh(meter, history) {
 function build(parent, ctx) {
 	state = ctx.state;
 	box(parent, 0, 0, 320, 240, C.bg, 0);
-	header(parent, 'WAN 流量');
-	down = meter(parent, 46, '下载速率', C.mint, ctx.points);
-	up = meter(parent, 140, '上传速率', C.gold, ctx.points);
+	header(parent, t('WAN 流量'));
+	down = meter(parent, 46, t('下载速率'), C.mint, ctx.points);
+	up = meter(parent, 140, t('上传速率'), C.gold, ctx.points);
 }
 function update() { refresh(down, state.rx); refresh(up, state.tx); }
 return {needs:['wan'], build, enter:update, update};

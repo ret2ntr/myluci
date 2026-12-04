@@ -103,6 +103,9 @@ export function row(parent,ctx,y,title,detail,fn,opts) {
 	if (detail != null && detail != '') {
 		label(obj,11,2,available,22,title,17,C.ink);
 		label(obj,11,h-21,opts.full_detail ? w-22 : available,19,detail,13,C.muted);
+	} else if (opts.wrap_title) {
+		let caption=label(obj,11,2,available,h-4,title,17,C.ink);
+		caption.long_mode(lv.LABEL_LONG_WRAP);
 	} else label(obj,11,int((h-21)/2),available,22,title,17,C.ink);
 	if (trail) {
 		let tag_y=opts.full_detail && detail ? 3 : int((h-20)/2);

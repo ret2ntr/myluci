@@ -4,6 +4,7 @@
  * Modified for myluci on 2026-12-05 (radio status and presentation).
  */
 'use strict';
+import { t } from '../lib/i18n.uc';
 import { C } from '../lib/console.uc';
 import { status_list } from '../lib/status_list.uc';
 const WIDTH = [ 20, 20, 40, 80, 80, 160, 5, 10, 1, 2, 4, 8, 16, 320 ];
@@ -69,16 +70,16 @@ function row_of(band) {
 	let radio = radio_for(band);
 
 	if (radio?.disabled)
-		return { band, detail: '无线电已关闭', idle: true };
+		return { band, detail: t('无线电已关闭'), idle: true };
 
 	let entry = iface_for(band);
 
 	if (!entry?.ssid)
-		return { band, detail: '没有活动热点', idle: true };
+		return { band, detail: t('没有活动热点'), idle: true };
 
 	let mode = mode_of(radio);
 	let width = WIDTH[entry.channel_width];
-	let detail = sprintf('信道 %d', channel_of(entry.wiphy_freq));
+	let detail = t('信道 %d', channel_of(entry.wiphy_freq));
 
 	if (width)
 		detail += sprintf(' / %d MHz', width);
@@ -111,12 +112,12 @@ function rows_of() {
 function update() {
 	let items = [];
 	for (let row in rows_of())
-		push(items, {name:row.band, detail:row.detail, tag:row.idle ? '空闲' : '启用',
+		push(items, {name:row.band, detail:row.detail, tag:row.idle ? t('空闲') : t('已启用'),
 			tone:row.idle ? C.muted : C.mint});
 	render(items);
 }
 function build(parent, ctx) {
 	state = ctx.state;
-	render = status_list(parent, ctx, '无线电状态', '未发现无线电');
+	render = status_list(parent, ctx, t('无线电状态'), t('未发现无线电'));
 }
 return {needs:['wireless'], build, enter:update, update};

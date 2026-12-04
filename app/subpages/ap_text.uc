@@ -1,4 +1,5 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 
 import * as fs from 'fs';
 import { C, box, header, label, act } from '../lib/console.uc';
@@ -31,7 +32,7 @@ function input_length(s) {
 function draw_password() {
 	let shown=visibility.revealed;
 	let text=shown ? value : substr('****************',0,min(length(value),16));
-	password_text(preview,text || '输入新密码',shown && !!length(value),15);
+	password_text(preview,text || t('输入新密码'),shown && !!length(value),15);
 }
 
 function clear_draft() {
@@ -53,19 +54,19 @@ function update(message) {
 		draw_password();
 	}
 	remaining.text(sprintf('%d/%d',size,limit));
-	pad.show(true,ctx.params.submit_label ?? '完成',false,pinyin);
+	pad.show(true,ctx.params.submit_label ?? t('完成'),false,pinyin);
 	if (!is_name) return;
-	mode_button.label.text(pinyin?'英文':'拼音');
+	mode_button.label.text(pinyin?t('英文'):t('拼音'));
 
 	let chars=group();
 	// The dictionary is a sequence of three-byte BMP Han characters.
 	let pages=int((length(chars)/3+count-1)/count);
 	let show=pinyin && length(chars)>0;
 	status.hidden(show);
-	status.text(pinyin?(reading?'没有匹配字，可退格重输':'输入拼音，点按候选字'):'支持中文拼音和英文输入');
+	status.text(pinyin?(reading?t('没有匹配字，可退格重输'):t('输入拼音，点按候选字')):t('支持中文拼音和英文输入'));
 	composition.hidden(!pinyin);
 	if (pinyin)
-		composition.text(reading ? reading+(pages>1?sprintf('  %d/%d',page+1,pages):'') : '拼音');
+		composition.text(reading ? reading+(pages>1?sprintf('  %d/%d',page+1,pages):'') : t('拼音'));
 	previous.obj.hidden(!show || page==0);
 	next.obj.hidden(!show || page+1>=pages);
 	for (let i=0;i<count;i++) {
@@ -105,7 +106,7 @@ function key(ch) {
 	} else if (pinyin && ch==' ' && length(reading)) {
 		choose(0); return;
 	} else if (pinyin && match(ch,/^[a-zA-Z]$/)) {
-		if (length(reading)>=6) {update('请先选字或修改拼音');return;}
+		if (length(reading)>=6) {update(t('请先选字或修改拼音'));return;}
 		reading+=lc(ch);page=0;
 	} else if (!append(ch)) return;
 	update();
@@ -113,12 +114,12 @@ function key(ch) {
 
 function finish() {
 	if (finished) return;
-	if (pinyin && length(reading)) {update('请先选字或删除拼音');return;}
-	if (is_name && !length(value)) {update(device_name ? '请输入屏幕名称' : '请输入热点名称');return;}
-	if (device_name && input_length(value)<0) {update('名称包含无效字符');return;}
+	if (pinyin && length(reading)) {update(t('请先选字或删除拼音'));return;}
+	if (is_name && !length(value)) {update(device_name ? t('请输入屏幕名称') : t('请输入热点名称'));return;}
+	if (device_name && input_length(value)<0) {update(t('名称包含无效字符'));return;}
 	if (is_name && input_length(value)>limit) {update(limit_message);return;}
 	if (!is_name && (ctx.params.require_key || length(value)) && !wifi_key_valid(value,ctx.params.hex_psk)) {
-		update(ctx.params.hex_psk ? '输入 8 至 63 字节或 64 位十六进制密码' : '密码须为 8 至 63 字节');
+		update(ctx.params.hex_psk ? t('输入 8 至 63 字节或 64 位十六进制密码') : t('密码须为 8 至 63 字节'));
 		return;
 	}
 	finished=true;
@@ -129,10 +130,10 @@ function finish() {
 
 function toggle_mode() {
 	if (finished) return;
-	if (pinyin && length(reading)) {update('请先选字或删除拼音');return;}
+	if (pinyin && length(reading)) {update(t('请先选字或删除拼音'));return;}
 	if (!dict) {
 		try {dict=json(fs.readfile('/usr/share/ucode/glinet-panel-ui/lib/pinyin/characters.json'));} catch (e) {}
-		if (type(dict)!='object') {update('拼音词库暂不可用');return;}
+		if (type(dict)!='object') {update(t('拼音词库暂不可用'));return;}
 	}
 	pinyin=!pinyin; page=0; update();
 }
@@ -143,21 +144,21 @@ function build(parent,context) {
 	is_name=device_name || ctx.params?.kind=='ssid';
 	accept=ctx.params?.accept;
 	limit=device_name ? MAX_NAME_CHARS : (is_name ? 32 : (ctx.params?.hex_psk ? 64 : 63));
-	empty_prompt=device_name ? '输入屏幕名称' : '输入热点名称';
-	limit_message=device_name ? sprintf('名称最多 %d 个字符',limit) :
-		(is_name ? '名称最多 32 字节' : sprintf('密码最多 %d 字节',limit));
+	empty_prompt=device_name ? t('输入屏幕名称') : t('输入热点名称');
+	limit_message=device_name ? t('名称最多 %d 个字符',limit) :
+		(is_name ? t('名称最多 32 字节') : t('密码最多 %d 字节',limit));
 	value=is_name ? (ctx.params.value ?? '') : '';
-	header(parent,ctx.params.title ?? (device_name ? '新名称' : (is_name ? '热点名称' : '连接密码')));
+	header(parent,ctx.params.title ?? (device_name ? t('新名称') : (is_name ? t('热点名称') : t('连接密码'))));
 	let input=box(parent,6,is_name ? 42 : 40,308,is_name ? 25 : 35,C.panel,5);
 	preview=label(input,7,2,241,21,'',15,C.ink);
 	remaining=label(input,252,is_name ? 3 : 7,53,20,'',13,C.muted);
 	pad=keyboard(parent,ctx,key,finish,is_name);
 	if (is_name) {
-		act(parent,ctx,145,4,65,35,'清空',() => {
+		act(parent,ctx,155,4,55,35,t('清空'),() => {
 			if (finished) return;
 			value=''; reading=''; page=0; update();
 		},'soft');
-		mode_button=act(parent,ctx,215,4,65,35,'拼音',toggle_mode,'primary');
+		mode_button=act(parent,ctx,215,4,65,35,t('拼音'),toggle_mode,'primary');
 		status=label(parent,9,72,300,23,'',15,C.muted);
 		composition=label(parent,7,202,141,25,'',15,C.mint);
 		previous=act(parent,ctx,2,68,35,29,'‹',() => {if (page>0) page--;update();},'soft');

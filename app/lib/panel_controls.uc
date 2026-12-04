@@ -1,6 +1,7 @@
 'use strict';
 import * as lv from 'lv';
 import { C, act, label, set_text } from './console.uc';
+import { t } from './i18n.uc';
 
 export function button(parent,ctx,x,y,w,h,title,tap,accent) {
 	return act(parent,ctx,x,y,w,h,title,tap,accent?'primary':'soft');
@@ -9,14 +10,14 @@ export function password_toggle(parent,ctx,x,y,w,h,on_change) {
 	let control, toggle;
 	function set_revealed(shown) {
 		toggle.revealed = shown;
-		control.label.text(shown ? '隐藏密码' : '显示密码');
+		control.label.text(t(shown ? '隐藏密码' : '显示密码'));
 	}
 	toggle = {
 		revealed: false,
 		reset: () => set_revealed(false),
 		show: visible => control.obj.hidden(!visible)
 	};
-	control = button(parent,ctx,x,y,w,h,'显示密码',() => {
+	control = button(parent,ctx,x,y,w,h,t('显示密码'),() => {
 		set_revealed(!toggle.revealed);
 		on_change(toggle.revealed);
 	});

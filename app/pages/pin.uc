@@ -4,6 +4,7 @@
  * Modified for myluci on 2026-12-05 (PIN entry, error feedback and keypad layout).
  */
 'use strict';
+import { t } from '../lib/i18n.uc';
 
 import * as lv from 'lv';
 import * as uloop from 'uloop';
@@ -46,7 +47,7 @@ function reset() {
 	shaking = false;
 	entered = '';
 	for (let i = 0; i < length(dots); i++) dots[i].set({x:dot_x+i*dot_step});
-	prompt.text(prompt_text);
+	prompt.text(t(prompt_text));
 	prompt.style({text_color:C.ink});
 	repaint(false);
 }
@@ -54,7 +55,7 @@ function reset() {
 function digit(text) {
 	return () => {
 		if (shaking || accepted || length(entered) >= PIN_LEN) return;
-		prompt.text(prompt_text);
+		prompt.text(t(prompt_text));
 		prompt.style({text_color:C.ink});
 		entered += text;
 		if (length(entered) != PIN_LEN) { repaint(false); return; }
@@ -65,7 +66,7 @@ function digit(text) {
 			repaint(false);
 			unlock();
 		} else {
-			prompt.text('密码不正确');
+			prompt.text(t('密码不正确'));
 			prompt.style({text_color:C.red});
 			repaint(true);
 			step = 0;
@@ -79,7 +80,7 @@ function erase(all) {
 	if (shaking || accepted) return;
 	entered = all ? '' : substr(entered, 0, max(0,length(entered)-1));
 	if (!length(entered)) eye.reset();
-	prompt.text(prompt_text);
+	prompt.text(t(prompt_text));
 	prompt.style({text_color:C.ink});
 	repaint(false);
 }
@@ -89,7 +90,7 @@ function build(parent, ctx) {
 	unlock = ctx.unlock;
 	box(parent, 0, 0, 320, 240, C.bg, 0);
 	box(parent, 12, 17, 4, 18, C.mint, 2);
-	prompt = label(parent, 23, 12, 112, 29, prompt_text, 17, C.ink);
+	prompt = label(parent, 23, 12, 112, 29, t(prompt_text), 17, C.ink);
 	digits = label(parent, dot_x, 12, 89, 29, '', 17, C.ink);
 	eye = password_toggle(parent, ctx, 235, 5, 75, 35, () => repaint(false));
 	for (let i = 0; i < PIN_LEN; i++)
@@ -100,9 +101,9 @@ function build(parent, ctx) {
 		act(parent, ctx, 10 + (i%3)*102, 47 + int(i/3)*46,
 		    96, 41, value, digit(value), 'soft');
 	}
-	act(parent, ctx, 10, 185, 96, 41, '清空', () => erase(true), 'quiet');
+	act(parent, ctx, 10, 185, 96, 41, t('清空'), () => erase(true), 'quiet');
 	act(parent, ctx, 112, 185, 96, 41, '0', digit('0'), 'soft');
-	let back = act(parent, ctx, 214, 185, 96, 41, '删除', () => erase(false), 'quiet');
+	let back = act(parent, ctx, 214, 185, 96, 41, t('删除'), () => erase(false), 'quiet');
 	back.obj.on(lv.EVENT_LONG_PRESSED, () => erase(true));
 	timer = uloop.timer(-1, shake_tick);
 }

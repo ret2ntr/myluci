@@ -1,4 +1,5 @@
 'use strict';
+import { t } from './i18n.uc';
 
 import * as nl from 'nl80211';
 import * as ubus from 'ubus';
@@ -193,23 +194,23 @@ export function scan_all(wanted) {
 };
 
 export function network_row(net, open) {
-	let security = net.security == 'Open' ? '开放' :
-		(net.security == 'Other security' ? '其他加密' : net.security);
+	let security = net.security == 'Open' ? t('开放') :
+		(net.security == 'Other security' ? t('其他加密') : net.security);
 	let signal = net.dbm == null ? '? dBm' : net.dbm + ' dBm';
 	let detail = join(' · ',[security,net.wifi,bands[net.band],'CH' + net.channel]);
-	return {title:net.ssid || '隐藏网络', tag:signal, detail,
+	return {title:net.ssid || t('隐藏网络'), tag:signal, detail,
 		tap:() => open('uplink_join',net)};
 };
 
 export function scan_message(error) {
-	return error == 'Some bands unavailable' ? '部分频段暂不可扫描' : '扫描失败，请重试';
+	return error == 'Some bands unavailable' ? t('部分频段暂不可扫描') : t('扫描失败，请重试');
 };
 
 export function link_text(status) {
-	if (index(status,'Connected: ') == 0) return '已连接 ' + substr(status,11);
-	if (status == 'Connected') return '无线中继已连接';
-	if (status == 'Connecting...') return '正在连接上游网络';
-	return '未连接上游网络';
+	if (index(status,'Connected: ') == 0) return t('已连接 %s',substr(status,11));
+	if (status == 'Connected') return t('无线中继已连接');
+	if (status == 'Connecting...') return t('正在连接上游网络');
+	return t('未连接上游网络');
 };
 
 // The panel already owns a netlink socket for its live radio statistics. Run

@@ -1,4 +1,5 @@
 'use strict';
+import { t } from './i18n.uc';
 
 import * as lv from 'lv';
 import { on_tap, C, box, label, act } from './console.uc';
@@ -7,17 +8,20 @@ const band_names = {'2g':'2.4 GHz','5g':'5 GHz','6g':'6 GHz'};
 export const security_names = {none:'开放网络',owe:'开放增强 · OWE',psk2:'WPA2 个人',
 	'sae-mixed':'WPA2 / WPA3 兼容',sae:'WPA3 个人'};
 export function band_title(band) { return band_names[band] ?? band; };
+export function security_title(mode) {
+	return security_names[mode] ? t(security_names[mode]) : mode;
+};
 // Stage the switch and credentials together only after the user finishes.
 export function enable_hotspot(ctx,ap,accept,submit_label) {
 	function enter_key(encryption) {
-		ctx.open('ap_text',{kind:'key',title:'设置连接密码',require_key:true,
+		ctx.open('ap_text',{kind:'key',title:t('设置连接密码'),require_key:true,
 			hex_psk:encryption=='psk2',submit_label,
 			accept:key => accept({enabled:true,encryption,key})});
 	}
 	if (ap.encryption in ['none','owe'] && !ap.allow_open) {
-		ctx.open('ap_pick',{title:'启用热点',options:[
-			{value:'private',label:'设置连接密码',detail:'使用 WPA 加密保护连接'},
-			{value:'open',label:'允许免密连接',detail:ap.ssid+' · '+band_title(ap.band)}
+		ctx.open('ap_pick',{title:t('启用热点'),options:[
+			{value:'private',label:t('设置连接密码'),detail:t('使用 WPA 加密保护连接')},
+			{value:'open',label:t('允许免密连接'),detail:ap.ssid+' · '+band_title(ap.band)}
 		],value:null,accept:v => {
 			if (v=='private') return () => enter_key(ap.band=='6g'?'sae':'sae-mixed');
 			if (v=='open') accept({enabled:true,allow_open:true});
@@ -45,14 +49,14 @@ export function touch(obj,ctx,fn) {
 export function power(parent,ctx,y,name,on,change) {
 	let card=box(parent,0,y,296,40,C.panel,9);
 	label(card,12,9,124,23,name,17,C.ink);
-	act(card,ctx,150,3,68,34,'关闭',() => {if (on) change(false);},on?'quiet':'soft');
-	act(card,ctx,220,3,72,34,'开启',() => {if (!on) change(true);},on?'primary':'quiet');
+	act(card,ctx,150,3,68,34,t('关闭'),() => {if (on) change(false);},on?'quiet':'soft');
+	act(card,ctx,220,3,72,34,t('开启'),() => {if (!on) change(true);},on?'primary':'quiet');
 };
 export function preference(parent,ctx,x,y,name,on,change) {
 	let card=box(parent,x,y,145,58,C.panel,9);
 	touch(card,ctx,() => change(!on));
 	label(card,11,5,126,24,name,17,C.ink);
-	label(card,11,31,77,21,on?'已开启':'已关闭',13,on?C.mint:C.muted);
+	label(card,11,31,77,21,on?t('已开启'):t('已关闭'),13,on?C.mint:C.muted);
 	let track=box(card,103,34,29,14,on?C.mint:C.rule,7);
 	box(track,on?16:3,3,8,8,on?C.bg:C.muted,4);
 };
@@ -98,8 +102,8 @@ const errors = {
 	'Could not save wireless settings':'无线设置保存失败'
 };
 export function localized(msg) {
-	if (index(msg ?? '','No usable channel for ') == 0) return '此频段当前没有可用信道';
-	return errors[msg] ?? msg;
+	if (index(msg ?? '','No usable channel for ') == 0) return t('此频段当前没有可用信道');
+	return errors[msg] ? t(errors[msg]) : msg;
 };
 export function notice(body,msg) {
 	if (!msg) return 0;

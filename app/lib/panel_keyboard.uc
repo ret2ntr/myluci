@@ -1,5 +1,6 @@
 'use strict';
 import { button } from './panel_controls.uc';
+import { t } from './i18n.uc';
 
 const lower = ['qwertyuiop','asdfghjkl','zxcvbnm'];
 const layouts = [lower,map(lower,s => uc(s)),['1234567890','!@#$%^&*()', '-_=+[]{}:;'],
@@ -29,7 +30,7 @@ export function keyboard(parent,ctx,on_key,on_submit,compact) {
 			push(keys,button(parent,ctx,2+c*32,top+r*step,29,step-3,'',pick(r,c)));
 	for (let spec in [[2,43,'a/A',() => {mode = mode == 1 ? 0 : 1;paint();}],
 		[47,49,'123',() => {mode=2;paint();}], [98,51,'#+=',() => {mode=3;paint();}],
-		[151,53,'空格',() => on_key(' ')], [206,46,'删除',() => on_key(null)]])
+		[151,53,t('空格'),() => on_key(' ')], [206,46,t('删除'),() => on_key(null)]])
 		push(controls,button(parent,ctx,spec[0],193,spec[1],41,spec[2],spec[3]));
 	let action = button(parent,ctx,254,193,64,41,'',on_submit,true);
 	return {show:(edit,caption,hex,letters) => {

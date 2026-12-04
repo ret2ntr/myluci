@@ -1,4 +1,5 @@
 'use strict';
+import { t } from '../lib/i18n.uc';
 import * as lv from 'lv';
 import { C, box, label, header } from '../lib/console.uc';
 import { qr_payload } from '../lib/qr.uc';
@@ -13,11 +14,11 @@ function refresh() {
 	drawn=payload;
 	caption.text(n?.ssid ?? '');
 	context_label.text(n?network_caption(ctx.state,n):'');
-	if (!payload) blank.text(n?'热点已关闭':'热点已移除');
+	if (!payload) blank.text(n?t('热点已关闭'):t('热点已移除'));
 }
 function build(parent,context) {
-	ctx=context;header(parent,'扫码连接');
-	context_label=label(parent,141,12,139,21,'',13,C.muted);
+	ctx=context;header(parent,t('扫码连接'));
+	context_label=label(parent,169,12,111,21,'',13,C.muted);
 	plate=box(parent,74,42,172,172,0xffffff,0);
 	code=lv.qrcode(plate);
 	code.qr_size(142);

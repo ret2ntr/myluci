@@ -74,19 +74,17 @@ for (let page in PAGES)
 if (!length(PAGES))
 	die('no pages could be loaded');
 
-const LOCK = page_load('lock', null);
+function build_panel() {
+	let lock = page_load('lock', null);
+	let pin = settings.pin ? page_load('pin', null) : null;
+	if (!lock) die('the lock page could not be loaded');
+	if (settings.pin && !pin) die('the pin page could not be loaded');
 
-if (!LOCK)
-	die('the lock page could not be loaded');
-
-const PIN = settings.pin ? page_load('pin', null) : null;
-
-if (settings.pin && !PIN)
-	die('the pin page could not be loaded');
-
-sampler_awake(true);
-ui_build(PAGES, LOCK, PIN, settings.pin, settings.clock_24h,
-	 { points: CHART_POINTS, card_opa: settings.card_opa });
+	sampler_awake(true);
+	ui_build(PAGES, lock, pin, settings.pin, settings.clock_24h,
+		 { points: CHART_POINTS, card_opa: settings.card_opa });
+}
+build_panel();
 
 /* Draw and commit before the applet goes: until this frame is on the plane the
    applet's buffer is, and the kernel disables the CRTC to reclaim one in use. */
