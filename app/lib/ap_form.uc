@@ -60,7 +60,7 @@ export function preference(parent,ctx,x,y,name,on,change) {
 const errors = {
 	'Hotspot unavailable':'热点已移除，请返回重选',
 	'Settings changed. Reopen hotspot':'配置已变化，请返回重开热点',
-	'Apply pending wireless edits first':'请先在 LuCI 应用无线更改',
+	'Apply pending wireless edits first':'无线配置有未提交的更改，请稍后重试',
 	'Invalid settings':'设置无效，请重试',
 	'Invalid switch value':'开关值无效',
 	'Invalid hotspot option':'热点选项无效',
