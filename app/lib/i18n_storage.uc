@@ -1,10 +1,18 @@
 'use strict';
+import { EN as HISTORY } from './storage_history_en.uc';
 import { EN as LOCAL } from './storage_local_en.uc';
 import { EN as REMOTE } from './storage_remote_en.uc';
 import { EN as SHARES } from './storage_share_en.uc';
 
 export const EN = {
-	...LOCAL,...REMOTE,...SHARES,
+	...LOCAL,...REMOTE,...SHARES,...HISTORY,
+	'本地 USB 硬盘':'Local USB drives', '网络存储':'Network storage',
+	'共享用户名已保存':'Share username saved',
+	'查看或删除保存的硬盘记录':'View or forget a saved drive',
+	'无法保存硬盘记录，请重试':'Could not save the drive record. Try again.',
+	'无法可靠识别这个分区':'This partition has no stable identifier.',
+	'该共享用户名已用于其他分区':'This username is saved for another partition.',
+	'共享开启时使用这个账号。':'Use this account to access the share.',
 	'已用 %s':'Used %s', '共享已失效，请关闭后重新开启。':'Share inactive. Turn it off, then enable it again.',
 	'存储':'Storage', '本地硬盘、共享与网络挂载':'USB drives, shares and network mounts',
 	'内置存储':'Internal storage', '网络硬盘':'Network drives', 'USB 硬盘':'USB drive',

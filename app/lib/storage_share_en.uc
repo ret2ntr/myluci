@@ -1,5 +1,10 @@
 'use strict';
 export const EN = {
+	'用户名限 1 至 32 个英文字母、数字、点、横线或下划线，且以字母或数字开头':'Use 1–32 letters, digits, dots, dashes or underscores. Start with a letter or digit.',
+	'此名称属于系统或现有账户，请换一个用户名':'This name is in use or reserved. Choose another.',
+	'请先关闭共享再修改用户名':'Turn off sharing before editing the username.',
+	'此分区没有可记忆的标识':'No stable ID is available for this partition.',
+	'请先关闭该硬盘上的共享再忘记设备':'Turn off sharing on this drive before forgetting it.',
 	'无法更新 SMB 共享':'Could not update SMB sharing',
 	'共享配置已变化，请刷新':'Share configuration changed. Refresh and retry.',
 	'SMB 服务须仅绑定当前的 LAN 接口':'SMB must bind only to the active LAN.',

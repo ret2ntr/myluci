@@ -2,7 +2,8 @@
 import * as fs from 'fs';
 import * as ubus from 'ubus';
 import * as digest from 'digest';
-import { resolve_local } from './storage_local.uc';
+import { local_storage, resolve_local } from './storage_local.uc';
+import { disk_identity, volume_identity, saved_username, store_username, forget_disk } from './storage_memory.uc';
 
 const conf='/var/etc/ksmbd/ksmbd.conf', db='/etc/ksmbd/ksmbdpwd.db';
 const records='/etc/ksmbd/panel-shares', pins='/tmp/myluci-smb';
@@ -13,6 +14,9 @@ const unavailable='缺少 SMB 共享所需组件';
 const broad='其他 SMB 共享允许所有账户访问，请先限制其用户';
 const inactive='共享已中断，请关闭后重新开启';
 const invalid='共享密码须为 8 至 64 个字符';
+const invalid_user='用户名限 1 至 32 个英文字母、数字、点、横线或下划线，且以字母或数字开头';
+const reserved_user='此名称属于系统或现有账户，请换一个用户名';
+const edit_active='请先关闭共享再修改用户名';
 const busy='请先在电脑上断开此共享，再重试';
 function fail(error) { return {ok:false,error}; }
 
@@ -49,16 +53,36 @@ function replace_file(path,before,after,mode) {
 		fs.readfile(path)===before && fs.rename(file,path);
 	fs.unlink(file);fs.rmdir(temp);return !!ok;
 }
+function valid_username(user) {
+	return type(user)=='string' && length(user)>0 && length(user)<=32 &&
+		match(user,/^[a-z0-9]/) && !match(user,/[^a-z0-9._-]/);
+}
+function suggested_username(part) {
+	let disk=match(part?.disk ?? '',/^(sd[a-z]+):[0-9]+$/);
+	let model=disk ? fs.readfile('/sys/class/block/'+disk[1]+'/device/model') : null;
+	for (let name in [part?.label,model]) {
+		let suffix=replace(lc(name ?? ''),/[^a-z0-9]+/g,'-');
+		suffix=trim(substr(trim(suffix,'-'),0,28),'-');
+		if (suffix) return 'usb-'+suffix;
+	}
+	return 'usb-user';
+}
+function username(part) { return saved_username(part) || suggested_username(part); }
 function load_record(key) {
 	if (!guarded(fs.lstat(records),'directory') || !guarded(fs.lstat(journal(key)),'file')) return null;
 	let data;try {data=json(fs.readfile(journal(key)));} catch (_) {}
 	if (data?.key!==key || !match(key,/^[a-f0-9]{20}$/) ||
 		!match(data.name ?? '',/^USB-sd[a-z]+[0-9]*-[a-f0-9]{6}$/) ||
-		!match(data.user ?? '',/^usb_[a-f0-9]{10}$/)) return null;
+		!valid_username(data.user) || (data.version!=2 && data.user!=='usb_'+substr(key,0,10))) return null;
 	return data;
 }
 function lan() {
-	let s=ubus.call({object:'network.interface.lan',method:'status',data:{}});
+	// Share management also runs in forked uloop tasks. Each caller must
+	// read its own socket so a child cannot consume the panel's RPC replies.
+	let bus=ubus.connect(null,3);
+	if (!bus) return null;
+	let s=bus.call('network.interface.lan','status',{});
+	bus.disconnect();
 	let iface=s?.l3_device ?? s?.device, address=s?.['ipv4-address']?.[0]?.address;
 	if (!s?.up || !match(iface ?? '',/^[a-zA-Z0-9_.:-]+$/)) return null;
 	return {iface,address:address || s?.['ipv6-address']?.[0]?.address};
@@ -118,6 +142,24 @@ function nt_password(password) {
 }
 function credentials(text,user) {
 	return filter(split(text ?? '','\n'),line => index(lc(line),user+':')==0);
+}
+// Compare account spellings case-insensitively when checking for collisions.
+// Choosing a name must never adopt a credential owned by another share.
+function name_error(user,db_data,groups) {
+	if (!valid_username(user)) return invalid_user;
+	let passwd=fs.readfile('/etc/passwd');
+	if (passwd==null) return failed;
+	if (user in ['root','admin','administrator','guest','guests','nobody','anonymous','system',
+	             'everyone','administrators','krbtgt','defaultaccount','ipc'] ||
+	    length(credentials(passwd,user)) || length(credentials(db_data,user))) return reserved_user;
+	for (let section,opts in groups) {
+		if (lc(trim(opts['guest account'] ?? ''))==user) return reserved_user;
+		for (let role in ['valid users','admin users','write list','read list'])
+			if (user in split(lc(replace(trim(opts[role] ?? ''),/[ ,\t]+/g,' ')),' ')) return reserved_user;
+	}
+	for (let key in fs.lsdir(records) ?? [])
+		if (load_record(key)?.user===user) return reserved_user;
+	return null;
 }
 function snippet(r) {
 	return '\n; myluci '+r.key+'\n['+r.name+']\n'+
@@ -206,12 +248,13 @@ function start(part,password) {
 	let source=fs.readfile(conf), groups=sections(source);
 	if (!locked_to_lan(groups,network)) return fail(unsafe);
 	if (!directory(records) || !directory(pins)) return fail(failed);
-	let r={key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),name:'USB-'+v.id+'-'+substr(key,0,6),
-		user:'usb_'+substr(key,0,10),readonly:!!v.readonly}, data=fs.readfile(db);
+	let data=fs.readfile(db), user=username(v), error=name_error(user,data,groups);
+	if (error) return fail(error);
+	let r={version:2,key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),device:disk_identity(entry.disk),
+		name:'USB-'+v.id+'-'+substr(key,0,6),user,readonly:!!v.readonly};
 	if (!isolated(groups,r.name,r.user)) return fail(broad);
 	let account=r.user+':'+hash;r.fingerprint=digest.sha256(account);
-	if (length(credentials(fs.readfile('/etc/passwd'),r.user))) return fail(occupied);
-	if (fs.lstat(journal(key)) || fs.lstat(proxy(key)) || length(credentials(data,r.user)) ||
+	if (fs.lstat(journal(key)) || fs.lstat(proxy(key)) ||
 		index(lc(source),'['+lc(r.name)+']')>=0 || listed(r.name)!==false) return fail(occupied);
 	if (!replace_file(journal(key),null,sprintf('%J',r),0600)) return fail(failed);
 	let path=proxy(key), result=fail(failed);
@@ -229,6 +272,9 @@ function start(part,password) {
 	let cleanup=teardown(r);return cleanup.ok ? result : cleanup;
 }
 
+export function share_recorded(part) {
+	return !!(part?.key && load_record(id(part)));
+};
 export function share_status(part) {
 	let key=part?.key ? id(part) : '', r=key ? load_record(key) : null;
 	let ok=!!capable(), network=ok ? lan() : null, host=network?.address;
@@ -239,8 +285,47 @@ export function share_status(part) {
 		length(account)==1 && digest.sha256(account[0])===r.fingerprint && locked_to_lan(groups,network) &&
 		isolated(groups,r.name,r.user) && fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0);
 	let reason=r && !active ? inactive : (!ok ? unavailable : (!network ? unsafe : null));
-	return {available:ok && !!network,enabled:!!r,active:!!active,user:r?.user ?? ('usb_'+substr(key,0,10)),
+	return {available:ok && !!network,enabled:!!r,active:!!active,user:r?.user ?? username(part),
+		can_customize:!r && !!volume_identity(part),
 		name:r?.name,url:active ? url : null,reason};
+};
+export function share_set_username(part,name) {
+	return locked(()=>{
+		let v=resolve_local(part?.disk,part?.key)?.volume;
+		if (!v || !volume_identity(v)) return fail('此分区没有可记忆的标识');
+		if (load_record(id(v))) return fail(edit_active);
+		let normalized=type(name)=='string' ? lc(name) : null;
+		let error=name_error(normalized,fs.readfile(db),sections(fs.readfile(conf)));
+		return error ? fail(error) : store_username(v,normalized);
+	});
+};
+function attachment(r) {
+	let m=match(r?.disk ?? '',/^(sd[a-z]+):([0-9]+)$/);
+	return m ? trim(fs.readfile('/sys/class/block/'+m[1]+'/diskseq') ?? '') : null;
+}
+function is_attached(r) {return attachment(r)===split(r.disk,':')[1];}
+export function forget_remembered_disk(device) {
+	return locked(()=>{
+		let legacy={};
+		for (let key in fs.lsdir(records) ?? []) {
+			let r=load_record(key);
+			if (!r) continue;
+			if (!r.device) {legacy[key]=true;continue;}
+			if (r.device!==device) continue;
+			if (r.boot===boot_id() && is_attached(r)) return fail('请先关闭该硬盘上的共享再忘记设备');
+			// Unplugging can race the periodic share cleanup. Revoke this disk's
+			// stale credentials before dropping its saved profile.
+			let cleared=teardown(r);
+			if (!cleared.ok) return cleared;
+		}
+		// A share created by an older build records only its attachment key.
+		if (length(legacy)) for (let disk in local_storage().disks) {
+			if (disk_identity(disk)!==device) continue;
+			for (let v in disk.volumes)
+				if (legacy[id(v)]) return fail('请先关闭该硬盘上的共享再忘记设备');
+		}
+		return forget_disk(device);
+	});
 };
 export function share_enable(part,password) { return locked(()=>start(part,password)); };
 export function share_disable(part) {
@@ -249,11 +334,6 @@ export function share_disable(part) {
 		return r ? teardown(r) : {ok:true};
 	});
 };
-function attachment(r) {
-	let m=match(r?.disk ?? '',/^(sd[a-z]+):([0-9]+)$/);
-	return m ? trim(fs.readfile('/sys/class/block/'+m[1]+'/diskseq') ?? '') : null;
-}
-function is_attached(r) {return attachment(r)===split(r.disk,':')[1];}
 
 // The timer reads tiny metadata only. Mount-table or daemon changes, a removal,
 // and boot trigger full reconciliation in a background task.

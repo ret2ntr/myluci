@@ -5,6 +5,7 @@ import { C } from '../lib/console.uc';
 import { t } from '../lib/i18n.uc';
 import { local_storage } from '../lib/storage_local.uc';
 import { share_cleanup } from '../lib/storage_share.uc';
+import { remember_disks } from '../lib/storage_memory.uc';
 import { list_remote } from '../lib/storage_remote.uc';
 import { storage_list, space_text, size_text } from '../lib/storage_view.uc';
 
@@ -17,19 +18,27 @@ function draw(snapshot) {
 	if (!snapshot) {list.note(t('无法读取存储信息'),C.gold);return;}
 	list.item(t('内置存储'),space_text(snapshot.local.internal),null,
 		t('已用 %s',size_text(snapshot.local.internal.used)));
-	list.item(t('网络硬盘'),t('已挂载 %d 个网络硬盘',length(snapshot.remote)),
-		() => ctx.open('storage_network',{}));
-	for (let d in snapshot.local.disks)
-		list.item(d.model || d.id,t('%s · %d 个分区',size_text(d.size),length(d.volumes)),
+	list.section(t('本地 USB 硬盘'));
+	for (let d in snapshot.local.disks) {
+		let name=(length(d.volumes)==1 ? d.volumes[0].label : null) || d.model || d.id;
+		list.item(name,t('%s · %d 个分区',size_text(d.size),length(d.volumes)),
 			() => ctx.open('storage_disk',{disk:d.key}),d.id);
+	}
 	if (!length(snapshot.local.disks)) list.note(t('插入 USB 硬盘后会在这里显示。'));
 	if (!snapshot.local.block) list.note(t('挂载本地硬盘需要 block-mount。'),C.gold);
+	if (snapshot.memory_error) list.note(t(snapshot.memory_error),C.gold);
+	list.item(t('已记住的硬盘'),t('查看或删除保存的硬盘记录'),() => ctx.open('storage_history',{}));
+	list.section(t('网络存储'));
+	list.item(t('网络硬盘'),t('已挂载 %d 个网络硬盘',length(snapshot.remote)),
+		() => ctx.open('storage_network',{}));
 }
 function refresh(cleanup) {
 	if (worker || !active) return;
 	worker=uloop.task(() => {
 		if (cleanup===true) share_cleanup();
-		return {local:local_storage(),remote:list_remote()};
+		let local=local_storage();
+		let memory=remember_disks(local.disks);
+		return {local,remote:list_remote(),memory_error:memory.error};
 	},snapshot=>{
 		worker=null;
 		if (active) draw(snapshot);

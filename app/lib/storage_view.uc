@@ -24,6 +24,10 @@ export function storage_list(parent,ctx,title,refresh) {
 	let area=scroller(parent,ctx,12,46,296,190), y=0;
 	return {
 		clear:()=>{area.clean();y=0;},
+		section:name=>{
+			label(area,4,y+3,288,22,name,15,C.mint);
+			y+=26;
+		},
 		item:(name,info,action,tag,tone)=>{
 			row(area,ctx,y,name,info,action,{h:45,full_detail:true,tag:tag,tone:tone});
 			y+=49;

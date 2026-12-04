@@ -1,7 +1,8 @@
 'use strict';
 import * as fs from 'fs';
+import { sha256 } from 'digest';
 
-const sys = '/sys/class/block/';
+const sys = '/sys/class/block/', usb = '/mnt/usb', marker = '/.panel-volume';
 const drivers = { ext2:'ext2', ext3:'ext3', ext4:'ext4', vfat:'vfat', exfat:'exfat', ntfs:'ntfs3', ntfs3:'ntfs3' };
 const changed = '硬盘已变化，请刷新';
 const protected_error = '系统、共享或其他服务正在使用此硬盘';
@@ -61,6 +62,21 @@ function probe(id) {
 	return {fs:kind?.[1],uuid:uuid?.[1],label:label?.[1]};
 }
 
+function hardware_id(root) {
+	let wwid=field(root+'/device/wwid') || field(root+'/wwid');
+	if (wwid && !match(wwid,/^(0x|naa\.|eui\.)?0+$/i)) return sha256('wwid:'+wwid);
+	// Use the disk's own USB device, never a parent hub's serial number.
+	while (match(root,/\/usb[0-9]+\//)) {
+		let vendor=field(root+'/idVendor'), product=field(root+'/idProduct');
+		if (vendor && product) {
+			let serial=field(root+'/serial');
+			return serial && !match(serial,/^0+$/) ? sha256(sprintf('%J',[vendor,product,serial])) : null;
+		}
+		root=fs.dirname(root);
+	}
+	return null;
+}
+
 function usb_disks() {
 	let disks = [];
 	for (let id in fs.lsdir(sys) ?? []) {
@@ -73,7 +89,7 @@ function usb_disks() {
 		for (let child in fs.lsdir(root) ?? [])
 			if (match(child,/^sd[a-z]+[0-9]+$/) && fs.realpath(sys+child)==root+'/'+child &&
 			    match(field(root+'/'+child+'/partition'),/^[0-9]+$/)) push(parts,child);
-		push(disks,{id,key:id+':'+seq,seq,model:field(root+'/device/model') || id,
+		push(disks,{id,key:id+':'+seq,seq,hardware_id:hardware_id(root),model:field(root+'/device/model') || id,
 			size:int(field(root+'/size'))*512,parts:length(parts) ? parts : [id],
 			protected:false,volumes:[]});
 	}
@@ -114,7 +130,8 @@ function scan(force) {
 			}
 			for (let swap in swaps ?? [])
 				if (swap.dev==dev || swap.path=='/dev/'+id) guarded=true;
-			let v={id,key,disk:d.key,dev,label:meta.label,uuid:meta.uuid,fs:meta.fs ?? p?.fs,
+			let v={id,key,disk:d.key,dev,model:d.model,hardware_id:d.hardware_id,
+				partition:id==d.id ? 0 : int(field(root+'/partition')),label:meta.label,uuid:meta.uuid,fs:meta.fs ?? p?.fs,
 				size,paths,path:p?.path,protected:!!(guarded || pinned),readonly:!!(p?.readonly || field(root+'/ro')=='1'),
 				total:null,used:null,free:null};
 			if (p) {let s=usage(p.path); v.total=s.total;v.used=s.used;v.free=s.free;}
@@ -158,7 +175,66 @@ export function resolve_local(disk_key,volume_key) {
 	return find_volume(scan(false).disks,disk_key,volume_key);
 };
 
-function target(disk,volume) {return '/mnt/myluci-'+volume.id+'-'+disk.seq;}
+function component(raw) {
+	if (!raw || index(raw,chr(0))>=0) return '';
+	let name=replace(raw,/[[:cntrl:]\\\/:*?"<>|]+/g,'-');
+	let end=min(length(name),96);
+	// Truncate at a UTF-8 boundary, including when the cut lands inside a CJK glyph.
+	while (end>0 && end<length(name) && (ord(name,end)&0xc0)==0x80) end--;
+	return replace(substr(name,0,end),/^[. -]+|[. -]+$/g,'');
+}
+
+function owner(volume) {
+	// Only an exact marker in the underlying directory allows reuse or cleanup.
+	return sprintf('%J',[volume.hardware_id,volume.uuid,volume.partition,
+		volume.hardware_id || volume.uuid ? null : volume.key]);
+}
+
+function safe_dir(path) {
+	let s=fs.lstat(path);
+	return s?.type=='directory' && s.uid==0 && !s.perm.group_write && !s.perm.other_write &&
+		fs.realpath(path)==path;
+}
+
+function owned_dir(path,v) {
+	if (!safe_dir(path)) return false;
+	let m=fs.lstat(path+marker), expected=owner(v);
+	if (m?.type!='file' || m.uid!=0 || m.perm.group_write || m.perm.other_write ||
+	    m.size!=length(expected) || fs.readfile(path+marker)!==expected) return false;
+	let names=fs.lsdir(path);
+	return names!=null && length(names)==1;
+}
+
+function release_dir(path,v) {
+	if (fs.dirname(path)!=usb) return;
+	let table=mount_table();
+	if (!table) return;
+	for (let m in table) if (m.path==path || m.path==usb || m.path=='/mnt') return;
+	if (owned_dir(path,v) && fs.unlink(path+marker)) fs.rmdir(path);
+}
+
+function mount_path(d,v,table) {
+	for (let m in table) if (m.path==usb || m.path=='/mnt') return null;
+	if (!safe_dir('/mnt')) return null;
+	if (!fs.lstat(usb)) fs.mkdir(usb,0755);
+	if (!safe_dir(usb)) return null;
+	let model=d.model!=d.id ? component(d.model) : '';
+	let name=component(v.label) || (model && length(d.parts)>1 ? model+'-p'+v.partition : model) || v.uuid || v.id;
+	let suffix=v.uuid || (v.hardware_id ? substr(v.hardware_id,0,12)+'-p'+v.partition : v.id);
+	let taken={};
+	for (let m in table) taken[m.path]=true;
+	for (let leaf in [name,name+'-'+suffix,name+'-'+suffix+'-'+v.id]) {
+		let path=usb+'/'+leaf;
+		if (taken[path]) continue;
+		if (fs.mkdir(path,0700)) {
+			if (fs.writefile(path+marker,owner(v))) return path;
+			fs.unlink(path+marker);fs.rmdir(path);
+			return null;
+		}
+		if (owned_dir(path,v)) return path;
+	}
+	return null;
+}
 
 function mount_volume(disk_key,volume_key) {
 	let state=scan(true), entry=find_volume(state.disks,disk_key,volume_key);
@@ -169,21 +245,17 @@ function mount_volume(disk_key,volume_key) {
 	if (!state.block) return fail('缺少硬盘识别工具 block-mount');
 	let driver=drivers[v.fs];
 	if (!driver) return fail('分区格式未知或不支持挂载');
-	let path=target(d,v), node='/dev/'+v.id;
+	let node='/dev/'+v.id;
 	if (fs.lstat(node)?.type!='block') return fail(changed);
-	let parent=fs.lstat('/mnt');
-	if (parent?.type!='directory' || parent.uid!=0 || parent.perm.group_write || parent.perm.other_write)
-		return fail('挂载目录不可用');
-	if (!fs.lstat(path)) fs.mkdir(path,0700);
-	let dest=fs.lstat(path), list=fs.lsdir(path);
-	if (dest?.type!='directory' || dest.uid!=0 || dest.perm.group_write || dest.perm.other_write ||
-	    fs.realpath(path)!=path || list==null || length(list)) return fail('挂载目录不可用');
-	for (let m in state.table) if (m.path==path) return fail('挂载目录已被占用');
-	if (field(sys+d.id+'/diskseq')!==d.seq || field(sys+v.id+'/dev')!==v.dev) return fail(changed);
+	let path=mount_path(d,v,state.table);
+	if (!path) return fail('挂载目录不可用');
+	if (field(sys+d.id+'/diskseq')!==d.seq || field(sys+v.id+'/dev')!==v.dev) {
+		release_dir(path,v);return fail(changed);
+	}
 	let opts='nodev,nosuid,noexec'+(v.readonly?',ro':'');
 	if (driver=='vfat' || driver=='exfat' || driver=='ntfs3') opts+=',uid=0,gid=0,fmask=0133,dmask=0022';
 	if (system(['/bin/mount','-t',driver,'-o',opts,node,path])!=0) {
-		fs.rmdir(path);
+		release_dir(path,v);
 		return fail('挂载失败，请检查文件系统和驱动');
 	}
 	let fresh=resolve_local(disk_key,volume_key);
@@ -212,7 +284,7 @@ function eject(disk_key) {
 		let rows=filter(table,m=>m.path===path);
 		if (length(rows)!=1 || !(rows[0].dev==v.dev || rows[0].source=='/dev/'+v.id)) return fail(changed);
 		if (system(['/bin/umount',path])!=0) return fail(busy);
-		if (path===target(disk,v)) fs.rmdir(path);
+		release_dir(path,v);
 	}
 	for (let d in scan(false).disks) if (d.key===disk_key) {
 		if (d.protected) return fail(protected_error);

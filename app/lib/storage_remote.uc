@@ -4,7 +4,8 @@ import * as fs from 'fs';
 import * as uloop from 'uloop';
 import { sha256 } from 'digest';
 
-const base='/mnt/myluci-net', state='/tmp/myluci-network-mounts', trust='/etc/myluci-ssh-hosts';
+const base='/mnt/nas', legacy='/mnt/myluci-net';
+const state='/tmp/myluci-network-mounts', trust='/etc/myluci-ssh-hosts';
 const openssh='/usr/libexec/ssh-openssh', keyscan='/usr/bin/ssh-keyscan';
 const specs={
 	smb:{label:'SMB / CIFS',package:'cifsmount, kmod-fs-cifs',bins:['/usr/sbin/mount.cifs','/sbin/mount.cifs'],port:445,module:'cifs',types:['cifs','smb3']},
@@ -54,30 +55,42 @@ function atomic_file(path,data) {
 	return false;
 }
 function mount_table() {
-	let out={};
-	for (let line in split(fs.readfile('/proc/self/mountinfo') ?? '', '\n')) {
+	let out={}, info=fs.readfile('/proc/self/mountinfo');
+	if (info==null) return null;
+	for (let line in split(info,'\n')) {
 		let parts=split(line,' - ');
 		if (length(parts)!=2) continue;
 		let pre=split(parts[0],' '), post=split(parts[1],' ');
-		if (index(pre[4] ?? '',base+'/')!=0) continue;
-		out[pre[4]]={number:pre[0],type:post[0]};
+		let path=pre[4] ?? '';
+		if (path!=base && index(path,base+'/')!=0 && index(path,legacy+'/')!=0) continue;
+		out[path]={number:pre[0],type:post[0]};
 	}
 	return out;
 }
-function record(id,table) {
+function metadata(id) {
 	if (type(id)!='string' || !match(id,/^(smb|nfs|sftp|webdavs|webdav)-[0-9a-f]{16}$/)) return null;
 	let item;
 	try { item=json(fs.readfile(state+'/'+id+'.json')); } catch(e) { return null; }
-	let mount=table[base+'/'+id];
-	if (!mount || !item || item.id!=id || !specs[item.protocol] ||
-	    !(mount.type in specs[item.protocol].types) || (item.number && item.number!=mount.number)) return null;
+	return item?.id===id && specs[item.protocol] ? item : null;
+}
+function record(id,table) {
+	let item=metadata(id);
+	if (!item) return null;
+	// Previous releases only recorded the ID. Their live mount and davfs
+	// pidfile both remain at the original path until the user unmounts it.
+	let target=item.target ?? (legacy+'/'+id);
+	if (target!==base+'/'+id && target!==legacy+'/'+id) return null;
+	let mount=table?.[target];
+	if (!mount || !(mount.type in specs[item.protocol].types) ||
+	    (item.number && item.number!=mount.number)) return null;
 	return {id,protocol:item.protocol,host:item.host,port:item.port,path:item.path,
-		target:base+'/'+id,readonly:!!item.readonly};
+		target,readonly:!!item.readonly};
 }
 export function list_remote() {
 	let table=mount_table(), items=[];
-	for (let path in keys(table)) {
-		let item=record(substr(path,length(base)+1),table);
+	for (let file in fs.lsdir(state) ?? []) {
+		if (!match(file,/\.json$/)) continue;
+		let item=record(substr(file,0,length(file)-5),table);
 		if (item) push(items,item);
 	}
 	return items;
@@ -241,14 +254,30 @@ function mount(p) {
 	if (req.error) return req;
 	let guard=lock();
 	if (!guard) return fail('网络挂载正在操作，请稍后重试');
-	if (!dir('/mnt',0755) || !dir(base,0755)) return file_error();
 	let table=mount_table(), meta=state+'/'+req.id+'.json';
-	if (table[req.target]) return fail('此网络路径已挂载');
-	if (!dir(req.target,0700) || length(fs.lsdir(req.target))) return file_error();
-	let item={id:req.id,host:req.host,port:req.port,protocol:req.protocol,path:req.path,readonly:req.readonly};
-	if (!atomic_file(meta,sprintf('%J',item))) return file_error();
+	if (!table) return file_error();
+	if (table[req.target] || table[legacy+'/'+req.id]) return fail('此网络路径已挂载');
+	if (table[base] || !dir('/mnt',0755) || !dir(base,0755)) return file_error();
+	let created=fs.mkdir(req.target,0700), st=fs.lstat(req.target);
+	if (st?.type!='directory' || st.uid!=0 || (st.mode & 0077)) return file_error();
+	let directory=sprintf('%d:%d:%d',st.dev.major,st.dev.minor,st.ino);
+	if (!created) {
+		// Reuse an empty directory left by this mount, never a directory
+		// belonging to someone else who already uses /mnt/nas.
+		let prior=metadata(req.id), contents=fs.lsdir(req.target);
+		if (prior?.target!==req.target || prior.directory!==directory ||
+		    contents==null || length(contents)) return file_error();
+	}
+	let item={id:req.id,host:req.host,port:req.port,protocol:req.protocol,path:req.path,
+		readonly:req.readonly,target:req.target,directory};
+	if (!atomic_file(meta,sprintf('%J',item))) {
+		if (created) fs.rmdir(req.target);
+		return file_error();
+	}
 	let result=with_workspace(d=>invoke(req,d));
-	let current=mount_table()[req.target];
+	let mounted=mount_table();
+	if (!mounted) return file_error();
+	let current=mounted[req.target];
 	if (current && current.type in specs[req.protocol].types && !result.ok && req.protocol=='sftp') {
 		// The filesystem was mounted before the SSH handshake. On a refused key,
 		// wrong password or timeout, release this now-disconnected FUSE mount.
@@ -281,7 +310,8 @@ function unmount(id) {
 	}
 	let tool=fs.access('/usr/bin/umount','x') ? ['/usr/bin/umount','-i'] : ['/bin/umount'];
 	let code=command([...tool,item.target],null,null,45000);
-	if (code!=0 || mount_table()[item.target]) return fail('卸载失败，请关闭正在使用的文件后重试');
+	let remaining=mount_table();
+	if (code!=0 || !remaining || remaining[item.target]) return fail('卸载失败，请关闭正在使用的文件后重试');
 	fs.unlink(state+'/'+id+'.json'); fs.rmdir(item.target);
 	if (dav && !item.readonly) {
 		if (!pid) return fail('WebDAV 已卸载，后台同步尚未确认');
