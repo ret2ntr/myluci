@@ -35,7 +35,7 @@ export const EN = {
 	'挂载分区':'Mount partition', '挂载位置':'Mount point', '只读':'Read only', '读写':'Read/write',
 	'可用空间':'Free space', '已用空间':'Used space', '共享用户名':'Share username',
 	'关闭 SMB 共享':'Turn off SMB sharing', '开启 SMB 共享':'Turn on SMB sharing',
-	'本次连接共享，设置独立密码':'Share this attachment with its own password',
+	'设置电脑访问这份共享时使用的密码':'Set the password your computer uses for this share',
 	'共享仅用于本次连接，重启或弹出后需重新开启。':'Enable sharing again after rebooting or ejecting.',
 	'共享密码为 8 至 64 个可打印字符。':'Use 8 to 64 printable characters for the share password.',
 	'此分区无法共享':'Sharing unavailable for this partition', '硬盘分区':'Partition',

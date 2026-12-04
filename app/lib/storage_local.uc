@@ -77,6 +77,14 @@ function hardware_id(root) {
 	return null;
 }
 
+// Poll sysfs and mountinfo for hotplug changes without waking an idle USB disk.
+export function attachment_state() {
+	let parts=[];
+	for (let d in fs.glob(sys+'sd*') ?? [])
+		push(parts,d+':'+(fs.readfile(d+'/diskseq') ?? ''));
+	return join(' ',parts)+'\n'+(fs.readfile('/proc/self/mountinfo') ?? '');
+};
+
 function usb_disks() {
 	let disks = [];
 	for (let id in fs.lsdir(sys) ?? []) {

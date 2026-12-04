@@ -1,5 +1,12 @@
 'use strict';
 export const EN = {
+	'SMB 共享':'SMB sharing',
+	'选择要共享给局域网的硬盘':'Choose USB or network drives to share on your LAN',
+	'已共享':'Shared', '未共享':'Not shared', '共享已中断':'Interrupted',
+	'网络挂载已变化，请返回列表重新选择。':'The mount changed. Select it again from the list.',
+	'共享仅用于本次挂载，断开后需重新开启。':'Enable sharing again after reconnecting this drive.',
+	'请先关闭这个网络盘的 SMB 共享':'Turn off SMB sharing for this network drive first.',
+	'请重新挂载网络硬盘再共享':'Reconnect this network drive before sharing it.',
 	'用户名限 1 至 32 个英文字母、数字、点、横线或下划线，且以字母或数字开头':'Use 1–32 letters, digits, dots, dashes or underscores. Start with a letter or digit.',
 	'此名称属于系统或现有账户，请换一个用户名':'This name is in use or reserved. Choose another.',
 	'请先关闭共享再修改用户名':'Turn off sharing before editing the username.',

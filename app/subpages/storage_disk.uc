@@ -7,6 +7,9 @@ import { share_recorded } from '../lib/storage_share.uc';
 import { storage_list, size_text } from '../lib/storage_view.uc';
 
 let ctx,list,disk,worker,active,confirm=false,ejected=false,message='',draw,refresh;
+function open_volume(disk_key,volume_key) {
+	return () => ctx.open('storage_volume',{disk:disk_key,volume:volume_key});
+}
 function start_eject() {
 	if (worker) return;
 	let key=ctx.params.disk;
@@ -45,9 +48,8 @@ draw=function() {
 		return;
 	}
 	for (let v in disk.volumes) {
-		let target={disk:disk.key,volume:v.key};
 		list.item(v.label || v.id,(v.fs || t('未知格式'))+' · '+size_text(v.size),
-			() => ctx.open('storage_volume',target),v.path?t('已挂载'):t('未挂载'));
+			open_volume(disk.key,v.key),v.path?t('已挂载'):t('未挂载'));
 	}
 	if (!disk.protected) list.item(t('安全弹出'),t('卸载所有分区'),eject,'›',C.gold);
 	else list.note(t('请先关闭共享或其他正在使用此盘的服务，再弹出。'));

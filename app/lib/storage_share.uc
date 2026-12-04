@@ -4,6 +4,8 @@ import * as ubus from 'ubus';
 import * as digest from 'digest';
 import { local_storage, resolve_local } from './storage_local.uc';
 import { disk_identity, volume_identity, saved_username, store_username, forget_disk } from './storage_memory.uc';
+import { resolve_remote, lock_remote_mounts } from './storage_remote.uc';
+import { network_share_key, network_share_recorded } from './storage_share_id.uc';
 
 const conf='/var/etc/ksmbd/ksmbd.conf', db='/etc/ksmbd/ksmbdpwd.db';
 const records='/etc/ksmbd/panel-shares', pins='/tmp/myluci-smb';
@@ -18,6 +20,7 @@ const invalid_user='用户名限 1 至 32 个英文字母、数字、点、横�
 const reserved_user='此名称属于系统或现有账户，请换一个用户名';
 const edit_active='请先关闭共享再修改用户名';
 const busy='请先在电脑上断开此共享，再重试';
+const remount='请重新挂载网络硬盘再共享';
 function fail(error) { return {ok:false,error}; }
 
 function capable() { return type(digest.md4)=='function' && fs.access(control,'x') && fs.access(service,'x') && fs.access('/usr/bin/timeout','x'); }
@@ -71,10 +74,13 @@ function username(part) { return saved_username(part) || suggested_username(part
 function load_record(key) {
 	if (!guarded(fs.lstat(records),'directory') || !guarded(fs.lstat(journal(key)),'file')) return null;
 	let data;try {data=json(fs.readfile(journal(key)));} catch (_) {}
-	if (data?.key!==key || !match(key,/^[a-f0-9]{20}$/) ||
-		!match(data.name ?? '',/^USB-sd[a-z]+[0-9]*-[a-f0-9]{6}$/) ||
-		!valid_username(data.user) || (data.version!=2 && data.user!=='usb_'+substr(key,0,10))) return null;
-	return data;
+	if (data?.key!==key || !match(key,/^[a-f0-9]{20}$/) || !valid_username(data.user)) return null;
+	if (data.version==3)
+		return data.boot && network_share_key(data.remote,data.boot)===key &&
+			match(data.number ?? '',/^[0-9]+$/) && match(data.dev ?? '',/^[0-9]+:[0-9]+$/) &&
+			data.name==='NAS-'+data.remote && data.user==='nas-'+data.remote ? data : null;
+	return match(data.name ?? '',/^USB-sd[a-z]+[0-9]*-[a-f0-9]{6}$/) &&
+		(data.version==2 || data.user==='usb_'+substr(key,0,10)) ? data : null;
 }
 function lan() {
 	// Share management also runs in forked uloop tasks. Each caller must
@@ -167,7 +173,7 @@ function snippet(r) {
 		'\n\tguest ok = no\n\tread only = '+(r.readonly?'yes':'no')+
 		'\n\tforce user = root\n\tfollow symlinks = no\n\tcrossmnt = no\n; end myluci '+r.key+'\n';
 }
-// Mark and identify both layers. If another administrator unmounts the USB
+// Mark and identify both layers. If another administrator unmounts the data
 // alias out of band, even a previously authenticated client sees an empty,
 // read-only tmpfs until ksmbd drops the share.
 function guard_id(key,table) {
@@ -178,12 +184,38 @@ function guard_id(key,table) {
 	}
 	return null;
 }
-function bind_id(path,dev,table) {
+// Linux represents stacked mounts at the same path by their parent mount IDs.
+// Use the visible layer. A later out-of-band mount must never be unmounted here.
+function mount_at(path,table) {
+	let found=[],parents={};
 	for (let line in table ?? split(fs.readfile('/proc/self/mountinfo') ?? '','\n')) {
 		let f=split(line,' ');
-		if (f[4]===path && f[2]===dev) return f[0];
+		if (f[4]!==path) continue;
+		let sep=index(f,'-'), opts=split(f[5],',');
+		parents[f[1]]=true;
+		push(found,{number:f[0],dev:f[2],root:f[3],fs:f[sep+1],source:f[sep+2],
+			readonly:('ro' in opts || 'ro' in split(f[sep+3],','))});
 	}
-	return null;
+	let top=filter(found,m=>!(m.number in parents));
+	return length(top)==1 ? top[0] : (length(found) ? {} : null);
+}
+function bind_id(path,dev,table) {
+	let top=mount_at(path,table);
+	return top && top.dev===dev ? top.number : null;
+}
+function current_remote(r) {
+	let v=resolve_remote(r.remote);
+	return v && v.number===r.number && v.target===r.target && v.dev===r.dev &&
+		!!v.readonly===r.readonly ? v : null;
+}
+function valid_pin(r,table) {
+	let bound=mount_at(proxy(r.key),table);
+	if (!r.mount || bound?.number!==r.mount || bound.dev!==r.dev || !guard_id(r.key,table)) return false;
+	if (!r.remote) return true;
+	let source=mount_at(r.target,table);
+	return source?.number===r.number && source.dev===r.dev && source.root===bound.root &&
+		source.fs===bound.fs && source.source===bound.source && (!source.readonly || r.readonly) &&
+		bound.readonly===r.readonly;
 }
 function same_dir(a,b) {
 	let x=fs.stat(a), y=fs.stat(b);
@@ -224,34 +256,32 @@ function teardown(r) {
 	}
 	if (fs.stat('/run/ksmbd.lock') && (changed || owned || listed(r.name)!==false) &&
 		(!reload() || !wait_list(r.name,false))) return fail(failed);
-	let mount=bind_id(path,r.dev);
-	if (mount) {
-		if (r.mount && r.mount!==mount) return fail(occupied);
+	let info=fs.readfile('/proc/self/mountinfo');
+	if (info==null) return fail(failed);
+	let table=split(info,'\n'), top=mount_at(path,table), guard=guard_id(key,table);
+	if (top && top.number!==guard) {
+		if (!guard || !top.number || top.dev!==r.dev || (r.mount && top.number!==r.mount)) return fail(occupied);
 		if (system(['/bin/umount',path])!=0) return fail(busy);
 	}
-	if (guard_id(key) && system(['/bin/umount',path])!=0) return fail(busy);
+	if (guard) {
+		if (mount_at(path)?.number!==guard) return fail(occupied);
+		if (system(['/bin/umount',path])!=0) return fail(busy);
+	}
 	if (fs.lstat(path) && !fs.rmdir(path)) return fail(failed);
 	if (!fs.unlink(journal(key))) return fail(failed);
 	return {ok:true};
 }
 
-function start(part,password) {
+function publish(r,target,password,verify_source) {
 	if (!capable()) return fail(unavailable);
-	let entry=resolve_local(part?.disk,part?.key), v=entry?.volume;
-	if (!v || !v.path || index(v.path,'/mnt/')!=0) return fail('请先挂载外接分区');
-	let key=id(v), previous=load_record(key);
-	if (previous) return fail('此分区已有共享，请先关闭');
-	if (v.protected || !v.dev) return fail('此分区受保护，无法共享');
 	let hash=nt_password(password);if (!hash) return fail(invalid);
 	let network=lan();if (!network) return fail(unsafe);
 	if (!fs.stat('/run/ksmbd.lock') && system([service,'start'])!=0) return fail('无法启动 SMB 服务');
 	let source=fs.readfile(conf), groups=sections(source);
 	if (!locked_to_lan(groups,network)) return fail(unsafe);
 	if (!directory(records) || !directory(pins)) return fail(failed);
-	let data=fs.readfile(db), user=username(v), error=name_error(user,data,groups);
+	let key=r.key, data=fs.readfile(db), error=name_error(r.user,data,groups);
 	if (error) return fail(error);
-	let r={version:2,key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),device:disk_identity(entry.disk),
-		name:'USB-'+v.id+'-'+substr(key,0,6),user,readonly:!!v.readonly};
 	if (!isolated(groups,r.name,r.user)) return fail(broad);
 	let account=r.user+':'+hash;r.fingerprint=digest.sha256(account);
 	if (fs.lstat(journal(key)) || fs.lstat(proxy(key)) ||
@@ -260,34 +290,67 @@ function start(part,password) {
 	let path=proxy(key), result=fail(failed);
 	if (fs.mkdir(path,0000) &&
 		system(['/bin/mount','-t','tmpfs','-o','ro,size=4k,mode=000,nodev,nosuid,noexec','myluci-smb-'+key,path])==0 &&
-		guard_id(key) && system(['/bin/mount','-o','bind',v.path,path])==0) {
-		r.mount=bind_id(path,v.dev);
-		if (r.mount && same_dir(path,v.path) && resolve_local(v.disk,v.key)?.volume?.path===v.path &&
-			system(['/bin/mount','-o','remount,bind,nodev,nosuid,noexec'+(v.readonly?',ro':''),path])==0 &&
+		guard_id(key) && system(['/bin/mount','-o','bind',target,path])==0) {
+		r.mount=bind_id(path,r.dev);
+		if (r.mount && verify_source() &&
+			system(['/bin/mount','-o','remount,bind,nodev,nosuid,noexec'+(r.readonly?',ro':''),path])==0 &&
+			valid_pin(r) &&
 			replace_file(journal(key),fs.readfile(journal(key)),sprintf('%J',r),0600) &&
 			replace_file(db,data,(data ?? '')+(data && substr(data,-1)!='\n'?'\n':'')+account+'\n',0600) &&
-			replace_file(conf,source,source+snippet(r),0644) && reload() && wait_list(r.name,true))
+			replace_file(conf,source,source+snippet(r),0644) && reload() && wait_list(r.name,true) &&
+			(!r.remote || (verify_source() && valid_pin(r))))
 			return {ok:true};
 	}
 	let cleanup=teardown(r);return cleanup.ok ? result : cleanup;
 }
 
+function start(part,password) {
+	let entry=resolve_local(part?.disk,part?.key), v=entry?.volume;
+	if (!v || !v.path || index(v.path,'/mnt/')!=0) return fail('请先挂载外接分区');
+	let key=id(v), previous=load_record(key);
+	if (previous) return fail('此分区已有共享，请先关闭');
+	if (v.protected || !v.dev) return fail('此分区受保护，无法共享');
+	let r={version:2,key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),device:disk_identity(entry.disk),
+		name:'USB-'+v.id+'-'+substr(key,0,6),user:username(v),readonly:!!v.readonly};
+	return publish(r,v.path,password,()=>same_dir(proxy(key),v.path) && resolve_local(v.disk,v.key)?.volume?.path===v.path);
+}
+function start_remote(item,password) {
+	let v=resolve_remote(item?.id);
+	if (!v) return fail('找不到此网络挂载');
+	if (!v.number || !v.dev) return fail(remount);
+	if (item?.number!==v.number) return fail(occupied);
+	let key=network_share_key(v.id);
+	if (!key || network_share_recorded(v)) return fail(occupied);
+	let r={version:3,key,remote:v.id,number:v.number,dev:v.dev,target:v.target,boot:boot_id(),
+		name:'NAS-'+v.id,user:'nas-'+v.id,readonly:!!v.readonly};
+	return publish(r,v.target,password,()=>!!current_remote(r));
+}
+
 export function share_recorded(part) {
 	return !!(part?.key && load_record(id(part)));
 };
-export function share_status(part) {
-	let key=part?.key ? id(part) : '', r=key ? load_record(key) : null;
+function status(r,user,can_customize,reason) {
 	let ok=!!capable(), network=ok ? lan() : null, host=network?.address;
 	let url=r && host ? 'smb://'+(index(host,':')>=0?'['+host+']':host)+'/'+r.name : null;
 	let source=r ? fs.readfile(conf) : null, groups=sections(source);
 	let account=r ? credentials(fs.readfile(db),r.user) : [];
-	let active=!!(r && r.mount && guard_id(key) && bind_id(proxy(key),r.dev)===r.mount &&
+	let active=!!(r && !reason && valid_pin(r) &&
 		length(account)==1 && digest.sha256(account[0])===r.fingerprint && locked_to_lan(groups,network) &&
 		isolated(groups,r.name,r.user) && fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0);
-	let reason=r && !active ? inactive : (!ok ? unavailable : (!network ? unsafe : null));
-	return {available:ok && !!network,enabled:!!r,active:!!active,user:r?.user ?? username(part),
-		can_customize:!r && !!volume_identity(part),
+	reason ??= r && !active ? inactive : (!ok ? unavailable : (!network ? unsafe : null));
+	return {available:ok && !!network && !reason,enabled:!!r,active:!!active,user,can_customize,
 		name:r?.name,url:active ? url : null,reason};
+}
+export function share_status(part) {
+	let key=part?.key ? id(part) : '', r=key ? load_record(key) : null;
+	return status(r,r?.user ?? username(part),!r && !!volume_identity(part),null);
+};
+export function share_remote_status(item) {
+	let key=network_share_key(item?.id), r=key ? load_record(key) : null, v=resolve_remote(item?.id);
+	let reason=!v ? '找不到此网络挂载' : (!v.number ? remount : (v.number!==item?.number ? occupied : null));
+	if (r && r.number!==item?.number) return status(null,null,false,occupied);
+	if (r && !current_remote(r)) reason=inactive;
+	return status(r,key ? 'nas-'+item.id : null,false,reason);
 };
 export function share_set_username(part,name) {
 	return locked(()=>{
@@ -309,7 +372,7 @@ export function forget_remembered_disk(device) {
 		let legacy={};
 		for (let key in fs.lsdir(records) ?? []) {
 			let r=load_record(key);
-			if (!r) continue;
+			if (!r || r.remote) continue;
 			if (!r.device) {legacy[key]=true;continue;}
 			if (r.device!==device) continue;
 			if (r.boot===boot_id() && is_attached(r)) return fail('请先关闭该硬盘上的共享再忘记设备');
@@ -334,6 +397,25 @@ export function share_disable(part) {
 		return r ? teardown(r) : {ok:true};
 	});
 };
+export function share_remote_recorded(item) { return network_share_recorded(item); };
+function remote_operation(fn) {
+	let guard=lock_remote_mounts();
+	if (!guard) return fail('网络挂载正在操作，请稍后重试');
+	let result=locked(fn);
+	guard.close();
+	return result;
+}
+export function share_remote_enable(item,password) {
+	return remote_operation(()=>start_remote(item,password));
+};
+export function share_remote_disable(item) {
+	return remote_operation(()=>{
+		let key=network_share_key(item?.id), r=key ? load_record(key) : null;
+		if (!r) return network_share_recorded(item) ? fail(occupied) : {ok:true};
+		if (r.remote!==item.id || r.number!==item.number) return fail(occupied);
+		return teardown(r);
+	});
+};
 
 // The timer reads tiny metadata only. Mount-table or daemon changes, a removal,
 // and boot trigger full reconciliation in a background task.
@@ -347,24 +429,27 @@ export function share_watch_stamp() {
 	}
 	for (let k in sort(keys)) {
 		let r=load_record(k);
-		if (r) push(items,[k,attachment(r),guard_id(k,table),bind_id(proxy(k),r.dev,table)]);
+		if (r) push(items,[k,r.remote ? !!current_remote(r) : attachment(r),valid_pin(r,table)]);
 	}
 	return sprintf('%J',items);
 };
 export function share_cleanup() {
 	if (!guarded(fs.lstat(records),'directory')) return {ok:true};
 	return locked(()=>{
+		let pending=null;
 		for (let key in fs.lsdir(records) ?? []) {
 			let r=load_record(key);if (!r) continue;
-			let same=r.boot===boot_id() && is_attached(r);
-			let v=same ? resolve_local(r.disk,r.volume)?.volume : null, source=fs.readfile(conf), groups=sections(source);
+			let attached=r.boot===boot_id() && (r.remote ? !!current_remote(r) :
+				(is_attached(r) && !!resolve_local(r.disk,r.volume)?.volume?.path));
+			let source=fs.readfile(conf), groups=sections(source);
 			let account=credentials(fs.readfile(db),r.user);
-			if (v?.path && r.mount && guard_id(key) && bind_id(proxy(key),r.dev)===r.mount &&
+			if (attached && valid_pin(r) &&
 				locked_to_lan(groups,lan()) && isolated(groups,r.name,r.user) &&
 				length(account)==1 && digest.sha256(account[0])===r.fingerprint &&
 				fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0) continue;
-			let result=teardown(r);if (!result.ok) return result;
+			let result=teardown(r);
+			if (!result.ok) pending ??= result;
 		}
-		return {ok:true};
+		return pending ?? {ok:true};
 	});
 };

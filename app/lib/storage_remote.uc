@@ -3,6 +3,7 @@
 import * as fs from 'fs';
 import * as uloop from 'uloop';
 import { sha256 } from 'digest';
+import { network_share_recorded } from './storage_share_id.uc';
 
 const base='/mnt/nas', legacy='/mnt/myluci-net';
 const state='/tmp/myluci-network-mounts', trust='/etc/myluci-ssh-hosts';
@@ -63,7 +64,10 @@ function mount_table() {
 		let pre=split(parts[0],' '), post=split(parts[1],' ');
 		let path=pre[4] ?? '';
 		if (path!=base && index(path,base+'/')!=0 && index(path,legacy+'/')!=0) continue;
-		out[path]={number:pre[0],type:post[0]};
+		// A panel mount has exactly one layer here. Leave stacked mounts alone.
+		if (path in out) {out[path]={};continue;}
+		out[path]={number:pre[0],dev:pre[2],type:post[0],
+			readonly:'ro' in split(pre[5] ?? '',',') || 'ro' in split(post[2] ?? '',',')};
 	}
 	return out;
 }
@@ -84,8 +88,9 @@ function record(id,table) {
 	if (!mount || !(mount.type in specs[item.protocol].types) ||
 	    (item.number && item.number!=mount.number)) return null;
 	return {id,protocol:item.protocol,host:item.host,port:item.port,path:item.path,
-		target,readonly:!!item.readonly};
+		target,number:item.number ? mount.number : null,dev:mount.dev,readonly:!!(item.readonly || mount.readonly)};
 }
+export function resolve_remote(id) { return record(id,mount_table()); };
 export function list_remote() {
 	let table=mount_table(), items=[];
 	for (let file in fs.lsdir(state) ?? []) {
@@ -244,15 +249,15 @@ function invoke(p,d) {
 	return status==0?{ok:true}:fail(status<0?'连接超时，请检查服务器':'无法连接，请检查地址、路径和权限');
 }
 
-function lock() {
+export function lock_remote_mounts() {
 	if (!dir(state,0700)) return null;
 	let guard=fs.open(state+'/lock','ae',0600);
 	return guard && guard.lock('xn') ? guard : null;
-}
+};
 function mount(p) {
 	let req=params(p);
 	if (req.error) return req;
-	let guard=lock();
+	let guard=lock_remote_mounts();
 	if (!guard) return fail('网络挂载正在操作，请稍后重试');
 	let table=mount_table(), meta=state+'/'+req.id+'.json';
 	if (!table) return file_error();
@@ -292,11 +297,13 @@ function mount(p) {
 	fs.unlink(meta); fs.rmdir(req.target);
 	return result.ok?fail('无法连接，请检查地址、路径和权限'):result;
 }
-function unmount(id) {
-	let guard=lock();
+function unmount(id,number) {
+	let guard=lock_remote_mounts();
 	if (!guard) return fail('网络挂载正在操作，请稍后重试');
 	let item=record(id,mount_table());
 	if (!item) return fail('找不到此网络挂载');
+	if (number!=null && item.number!==number) return fail('网络挂载已变化，请返回列表重新选择。');
+	if (network_share_recorded(item)) return fail('请先关闭这个网络盘的 SMB 共享');
 	let dav=item.protocol in ['webdavs','webdav'], pidfile, pid;
 	if (dav) {
 		// davfs2's helper uses ps -p, which stock BusyBox lacks. Its daemon
@@ -324,4 +331,4 @@ function unmount(id) {
 	return {ok:true};
 }
 export function start_remote_mount(p,callback) { return uloop.task(()=>mount(p),callback); };
-export function start_remote_unmount(id,callback) { return uloop.task(()=>unmount(id),callback); };
+export function start_remote_unmount(id,callback,number) { return uloop.task(()=>unmount(id,number),callback); };
