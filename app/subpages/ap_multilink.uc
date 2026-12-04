@@ -1,0 +1,71 @@
+'use strict';
+
+import { C, header, label, row, act, scroller } from '../lib/console.uc';
+import { mlo_state, save_mlo } from '../lib/ap_mlo.uc';
+import { band_title, width_title, power, localized, notice } from '../lib/ap_form.uc';
+
+let ctx,body,original,name='',key='',enabled=false,devices=[],links=false,tab;
+let message='',refresh;
+function bands_text() {
+	let bands=[];
+	for (let r in original.radios)
+		if (r.id in devices) push(bands,replace(band_title(r.band),' GHz',''));
+	return length(bands)?join(' + ',bands)+' GHz':'请至少选择两个频段';
+}
+function edit_text(kind) {
+	ctx.open('ap_text',{title:kind=='ssid'?'热点名称':'连接密码',kind,value:kind=='ssid'?name:'',
+		accept:v => {if (kind=='ssid') name=v; else key=v; message='';}});
+}
+function select_link(r) {
+	return () => {
+		if (r.id in devices) devices=filter(devices,id => id!=r.id);
+		else if (r.available) push(devices,r.id);
+		else {message=r.reason ?? '此频段不可用';ctx.defer(refresh);return;}
+		message='';ctx.defer(refresh);
+	};
+}
+function switch_tab() {links=!links;message='';ctx.defer(refresh);}
+function save() {
+	let same_name=name==(original.ssid ?? '');
+	let same_links=sprintf('%J',sort([...devices]))==sprintf('%J',sort([...(original.devices ?? [])]));
+	if (same_name && same_links && !key && enabled==original.enabled) {ctx.back();return;}
+	let only_off=original.exists && !enabled && same_name && same_links && !key;
+	let values=only_off?{enabled:false}:{enabled,ssid:name,devices,key};
+	let problem=save_mlo(values,original);
+	if (problem) {
+		if (problem=='Saved. Reload Wi-Fi in LuCI') {original=mlo_state();key='';}
+		message=problem;refresh();return;
+	}
+	key='';ctx.back();
+}
+refresh=function() {
+	body.clean();
+	let y=notice(body,message);
+	tab.label.text(links?'基本':'频段');
+	if (links) {
+		label(body,3,y,284,23,'选择至少两个 Wi-Fi 7 频段',15,C.muted);
+		y+=27;
+		for (let r in original.radios) {
+			let member=r.id in devices;
+			row(body,ctx,y,band_title(r.band),r.available?width_title(r.htmode):localized(r.reason),
+				select_link(r),{h:47,tag:member?'已选':(r.available?'选择':'不可用'),
+					tone:!r.available?C.muted:(member?C.mint:C.ink)});
+			y+=51;
+		}
+	} else {
+		power(body,ctx,y,'多链路热点',enabled,v => {enabled=v;message='';ctx.defer(refresh);});
+		row(body,ctx,y+44,'热点名称',name || '设置网络名称',() => edit_text('ssid'),{h:44});
+		let status=key?'新密码待保存':(original.has_key?'已设置 · 点按修改':'设置连接密码');
+		row(body,ctx,y+92,'连接密码',status,() => edit_text('key'),{h:44,tag:'WPA3'});
+		row(body,ctx,y+140,'参与频段',bands_text(),switch_tab,{h:44});
+	}
+};
+function build(parent,context) {
+	ctx=context;original=mlo_state();
+	name=original.ssid ?? '';enabled=original.enabled;devices=[...(original.devices ?? [])];
+	header(parent,'MLO 热点');
+	tab=act(parent,ctx,145,4,65,35,'频段',switch_tab,'soft');
+	act(parent,ctx,215,4,65,35,'保存',() => ctx.defer(save),'primary');
+	body=scroller(parent,ctx,12,46,296,188);
+}
+return {build,enter:refresh};

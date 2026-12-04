@@ -1,0 +1,101 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-only
+ * Adapted from blogic/glinet-panel-ui, ucode/pages/pin.uc.
+ * Modified for myluci on 2026-12-05 (PIN entry, error feedback and keypad layout).
+ */
+'use strict';
+
+import * as lv from 'lv';
+import * as uloop from 'uloop';
+import { PIN_LEN } from '../lib/theme.uc';
+import { C, box, label, act } from '../lib/console.uc';
+
+const prompt_text = '输入解锁密码';
+const dot_x = 169, dot_step = 22, dot_y = 25;
+const shake = [-3,3,-2,2,0];
+let expected, unlock, prompt, dots = [], timer;
+let entered = '', shaking = false, step = 0, accepted = false;
+
+function repaint(error) {
+	for (let i = 0; i < length(dots); i++) {
+		let color = error ? C.red : (i < length(entered) ? C.mint : C.rule);
+		dots[i].style({ bg_color:color });
+	}
+}
+
+function shake_tick() {
+	if (!shaking) return;
+	if (step == length(shake)) {
+		entered = '';
+		shaking = false;
+		repaint(false);
+		return;
+	}
+	let dx = shake[step++];
+	for (let i = 0; i < length(dots); i++) dots[i].set({x:dot_x+i*dot_step+dx});
+	timer.set(45);
+}
+
+function reset() {
+	accepted = false;
+	shaking = false;
+	entered = '';
+	for (let i = 0; i < length(dots); i++) dots[i].set({x:dot_x+i*dot_step});
+	prompt.text(prompt_text);
+	prompt.style({text_color:C.ink});
+	repaint(false);
+}
+
+function digit(text) {
+	return () => {
+		if (shaking || accepted || length(entered) >= PIN_LEN) return;
+		prompt.text(prompt_text);
+		prompt.style({text_color:C.ink});
+		entered += text;
+		repaint(false);
+		if (length(entered) != PIN_LEN) return;
+		if (entered === expected) {
+			entered = '';
+			accepted = true;
+			unlock();
+		} else {
+			prompt.text('密码不正确');
+			prompt.style({text_color:C.red});
+			repaint(true);
+			step = 0;
+			shaking = true;
+			timer.set(45);
+		}
+	};
+}
+
+function erase(all) {
+	if (shaking || accepted) return;
+	entered = all ? '' : substr(entered, 0, max(0,length(entered)-1));
+	prompt.text(prompt_text);
+	prompt.style({text_color:C.ink});
+	repaint(false);
+}
+
+function build(parent, ctx) {
+	expected = ctx.pin;
+	unlock = ctx.unlock;
+	box(parent, 0, 0, 320, 240, C.bg, 0);
+	box(parent, 12, 17, 4, 18, C.mint, 2);
+	prompt = label(parent, 23, 12, 143, 29, prompt_text, 17, C.ink);
+	for (let i = 0; i < PIN_LEN; i++)
+		push(dots, box(parent, dot_x+i*dot_step, dot_y, 10, 6, C.rule, 3));
+
+	for (let i = 0; i < 9; i++) {
+		let value = sprintf('%d', i+1);
+		act(parent, ctx, 10 + (i%3)*102, 47 + int(i/3)*46,
+		    96, 41, value, digit(value), 'soft');
+	}
+	act(parent, ctx, 10, 185, 96, 41, '清空', () => erase(true), 'quiet');
+	act(parent, ctx, 112, 185, 96, 41, '0', digit('0'), 'soft');
+	let back = act(parent, ctx, 214, 185, 96, 41, '删除', () => erase(false), 'quiet');
+	back.obj.on(lv.EVENT_LONG_PRESSED, () => erase(true));
+	timer = uloop.timer(-1, shake_tick);
+}
+
+return { needs:[], build, enter:reset, leave:() => {shaking=false; entered='';} };

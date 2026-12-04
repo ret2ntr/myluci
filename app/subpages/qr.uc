@@ -1,0 +1,31 @@
+'use strict';
+import * as lv from 'lv';
+import { C, box, label, header } from '../lib/console.uc';
+import { qr_payload } from '../lib/qr.uc';
+import { lookup_net } from '../lib/wifi_view.uc';
+
+let ctx,plate,code,caption,blank,drawn;
+function refresh() {
+	let n=lookup_net(ctx.state,ctx.params);
+	let payload=n?.up?qr_payload(n):null;
+	plate.hidden(!payload);blank.hidden(!!payload);
+	if (payload && drawn!==payload) code.qr_update(payload);
+	drawn=payload;
+	caption.text(n?.ssid ?? '');
+	if (!payload) blank.text(n?'热点已关闭':'热点已移除');
+}
+function build(parent,context) {
+	ctx=context;header(parent,'扫码连接');
+	plate=box(parent,74,42,172,172,0xffffff,0);
+	code=lv.qrcode(plate);
+	code.qr_size(142);
+	code.qr_colors(0x000000,0xffffff);
+	code.set({x:15,y:15});code.clickable(false);
+	caption=label(parent,12,215,296,22,'',17,C.ink);
+	caption.style({text_align:lv.TEXT_ALIGN_CENTER});
+	blank=label(parent,36,106,248,27,'',17,C.muted);
+	blank.style({text_align:lv.TEXT_ALIGN_CENTER});
+}
+return {needs:['wireless'],build,enter:refresh,update:refresh,leave:() => {
+	drawn=null;plate.hidden(true);
+}};
