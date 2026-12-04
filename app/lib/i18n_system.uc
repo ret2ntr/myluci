@@ -1,6 +1,8 @@
 'use strict';
+import { EN as STORAGE } from './i18n_storage.uc';
 
 export const EN = {
+	...STORAGE,
 	// Associated Wi-Fi stations and DHCP lease details
 	'%d 台在线': '%d online',
 	'无线设备': 'Wi-Fi device',

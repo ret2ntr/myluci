@@ -1,0 +1,290 @@
+'use strict';
+import * as fs from 'fs';
+import * as ubus from 'ubus';
+import * as digest from 'digest';
+import { resolve_local } from './storage_local.uc';
+
+const conf='/var/etc/ksmbd/ksmbd.conf', db='/etc/ksmbd/ksmbdpwd.db';
+const records='/etc/ksmbd/panel-shares', pins='/tmp/myluci-smb';
+const service='/etc/init.d/ksmbd', control='/usr/sbin/ksmbd.control';
+const failed='无法更新 SMB 共享', occupied='共享配置已变化，请刷新';
+const unsafe='SMB 服务须仅绑定当前的 LAN 接口';
+const unavailable='缺少 SMB 共享所需组件';
+const broad='其他 SMB 共享允许所有账户访问，请先限制其用户';
+const inactive='共享已中断，请关闭后重新开启';
+const invalid='共享密码须为 8 至 64 个字符';
+const busy='请先在电脑上断开此共享，再重试';
+function fail(error) { return {ok:false,error}; }
+
+function capable() { return type(digest.md4)=='function' && fs.access(control,'x') && fs.access(service,'x') && fs.access('/usr/bin/timeout','x'); }
+function guarded(s,kind) { return s?.type==kind && s.uid==0 && !s.perm.group_write && !s.perm.other_write; }
+function directory(path) {
+	if (!fs.lstat(path)) fs.mkdir(path,0700);
+	return guarded(fs.lstat(path),'directory');
+}
+function boot_id() { return trim(fs.readfile('/proc/sys/kernel/random/boot_id') ?? ''); }
+function id(part) { return substr(digest.sha256(boot_id()+'\n'+part.key),0,20); }
+function proxy(key) { return pins+'/'+key; }
+function journal(key) { return records+'/'+key; }
+
+function locked(fn) {
+	let path='/var/run/myluci-usb-storage.lock', s=fs.lstat(path);
+	if (!guarded(fs.stat('/var/run'),'directory') || (s && !guarded(s,'file'))) return fail(failed);
+	let f=fs.open(path,'ae',0600);
+	if (!f || !f.lock('nx')) { f?.close(); return fail('另一项存储操作正在进行'); }
+	let result;
+	try { result=fn(); }
+	catch (_) { result=fail(failed); }
+	f.close();return result;
+}
+
+// Replace only a known revision. Unrelated shares and their configuration text
+// survive a change; a concurrent edit detected before publication is retried by the UI.
+function replace_file(path,before,after,mode) {
+	let s=fs.lstat(path);
+	if ((s && !guarded(s,'file')) || !guarded(fs.stat(fs.dirname(path)),'directory')) return false;
+	let temp=fs.mkdtemp(fs.dirname(path)+'/.panel-smb-XXXXXX');
+	if (!temp) return false;
+	let file=temp+'/new', ok=fs.writefile(file,after)==length(after) && fs.chmod(file,mode) &&
+		fs.readfile(path)===before && fs.rename(file,path);
+	fs.unlink(file);fs.rmdir(temp);return !!ok;
+}
+function load_record(key) {
+	if (!guarded(fs.lstat(records),'directory') || !guarded(fs.lstat(journal(key)),'file')) return null;
+	let data;try {data=json(fs.readfile(journal(key)));} catch (_) {}
+	if (data?.key!==key || !match(key,/^[a-f0-9]{20}$/) ||
+		!match(data.name ?? '',/^USB-sd[a-z]+[0-9]*-[a-f0-9]{6}$/) ||
+		!match(data.user ?? '',/^usb_[a-f0-9]{10}$/)) return null;
+	return data;
+}
+function lan() {
+	let s=ubus.call({object:'network.interface.lan',method:'status',data:{}});
+	let iface=s?.l3_device ?? s?.device, address=s?.['ipv4-address']?.[0]?.address;
+	if (!s?.up || !match(iface ?? '',/^[a-zA-Z0-9_.:-]+$/)) return null;
+	return {iface,address:address || s?.['ipv6-address']?.[0]?.address};
+}
+function sections(text) {
+	let section, groups={};
+	for (let raw in split(text ?? '','\n')) {
+		let line=trim(raw);
+		if (!line || match(line,/^[#;]/)) continue;
+		let h=match(line,/^\[([^\]]+)\]$/);
+		if (h) {section=lc(h[1]);groups[section] ??= {};continue;}
+		let f=match(line,/^([^=]+)=(.*)$/);
+		if (section && f) groups[section][lc(trim(f[1]))]=trim(f[2]);
+	}
+	return groups;
+}
+function locked_to_lan(groups,network) {
+	if (!groups.global || !network || fs.realpath('/etc/ksmbd/ksmbd.conf')!=fs.realpath(conf)) return false;
+	let opts=groups.global;
+	return opts.interfaces===network.iface && lc(opts['bind interfaces only'] ?? '')=='yes' &&
+		!(opts['root directory'] || opts.include);
+}
+// An additional authenticated account would also have access to any existing
+// unrestricted share. Keep the new credential scoped to its own publication.
+function isolated(groups,name,user) {
+	for (let n,opts in groups) {
+		if (n=='global' || n=='ipc$' || n==lc(name)) continue;
+		let allow=lc(trim(opts['valid users'] ?? ''));
+		if (!allow || user in split(replace(allow,/[ \t,]+/g,' '),' ')) return false;
+	}
+	return true;
+}
+// ksmbdpwd.db stores base64 of the NT hash (MD4 of UTF-16LE). Compute it in
+// memory so the password never enters command arguments, logs or a temporary file.
+function nt_password(password) {
+	if (type(password)!='string' || length(password)>256) return null;
+	let out='', count=0;
+	for (let i=0;i<length(password);count++) {
+		let first=ord(password,i++), n=0, cp=first;
+		if (first>=0xc2 && first<=0xdf) {n=1;cp=first&31;}
+		else if (first>=0xe0 && first<=0xef) {n=2;cp=first&15;}
+		else if (first>=0xf0 && first<=0xf4) {n=3;cp=first&7;}
+		else if (first>=128 || first<32 || first==127) return null;
+		for (let j=0;j<n;j++) {
+			if (i>=length(password)) return null;
+			let b=ord(password,i++);if ((b&192)!=128) return null;cp=(cp<<6)|(b&63);
+		}
+		if ((cp>=128 && cp<160) || (n==2 && cp<2048) || (n==3 && cp<65536) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return null;
+		if (cp>=65536) {
+			cp-=65536;let high=0xd800+(cp>>10);
+			out+=chr(high&255,high>>8);cp=0xdc00+(cp&1023);
+		}
+		out+=chr(cp&255,cp>>8);
+	}
+	if (count<8 || count>64) return null;
+	return b64enc(hexdec(digest.md4(out)));
+}
+function credentials(text,user) {
+	return filter(split(text ?? '','\n'),line => index(lc(line),user+':')==0);
+}
+function snippet(r) {
+	return '\n; myluci '+r.key+'\n['+r.name+']\n'+
+		'\tpath = '+proxy(r.key)+'\n\tvalid users = '+r.user+
+		'\n\tguest ok = no\n\tread only = '+(r.readonly?'yes':'no')+
+		'\n\tforce user = root\n\tfollow symlinks = no\n\tcrossmnt = no\n; end myluci '+r.key+'\n';
+}
+// Mark and identify both layers. If another administrator unmounts the USB
+// alias out of band, even a previously authenticated client sees an empty,
+// read-only tmpfs until ksmbd drops the share.
+function guard_id(key,table) {
+	let name='myluci-smb-'+key, path=proxy(key);
+	for (let line in table ?? split(fs.readfile('/proc/self/mountinfo') ?? '','\n')) {
+		let f=split(line,' ');
+		if (f[4]===path && 'ro' in split(f[5],',') && index(line,' - tmpfs '+name+' ')>=0) return f[0];
+	}
+	return null;
+}
+function bind_id(path,dev,table) {
+	for (let line in table ?? split(fs.readfile('/proc/self/mountinfo') ?? '','\n')) {
+		let f=split(line,' ');
+		if (f[4]===path && f[2]===dev) return f[0];
+	}
+	return null;
+}
+function same_dir(a,b) {
+	let x=fs.stat(a), y=fs.stat(b);
+	return x?.type=='directory' && y?.type=='directory' && x.ino==y.ino &&
+		x.dev.major==y.dev.major && x.dev.minor==y.dev.minor;
+}
+function reload() { return system([control,'-r'])==0; }
+function listed(name) {
+	let pipe=fs.popen(['/usr/bin/timeout','-k','1','2',control,'-l'],'r');if (!pipe) return null;
+	let lines=split(pipe.read('all') ?? '','\n'), rc=pipe.close();
+	if (rc!=0) return null;
+	for (let line in lines) if (lc(match(trim(line),/^([^ \t]+)/)?.[1] ?? '')==lc(name)) return true;
+	return false;
+}
+function wait_list(name,wanted) {
+	for (let i=0;i<8;i++) {
+		let active=listed(name);
+		if (active===null) return false;
+		if (active===wanted) return true;
+		sleep(50);
+	}
+	return false;
+}
+
+function teardown(r) {
+	let key=r.key, source=fs.readfile(conf), block=snippet(r), path=proxy(key);
+	let data=fs.readfile(db), lines=split(data ?? '','\n');
+	let kept=filter(lines,line => index(lc(line),r.user+':')!=0 || digest.sha256(line)!==r.fingerprint);
+	let changed=length(kept)!=length(lines);
+	// Revoke our exact credential first. Even a stalled daemon or an open file
+	// cannot leave it in the persistent database for another attachment.
+	if (changed && !replace_file(db,data,join('\n',kept),0600)) return fail(failed);
+	let owned=source!=null && index(source,block)>=0;
+	if (owned && !replace_file(conf,source,replace(source,block,''),0644)) return fail(failed);
+	if (!owned && sections(source)[lc(r.name)]) {
+		if (changed && fs.stat('/run/ksmbd.lock')) reload();
+		return fail(occupied);
+	}
+	if (fs.stat('/run/ksmbd.lock') && (changed || owned || listed(r.name)!==false) &&
+		(!reload() || !wait_list(r.name,false))) return fail(failed);
+	let mount=bind_id(path,r.dev);
+	if (mount) {
+		if (r.mount && r.mount!==mount) return fail(occupied);
+		if (system(['/bin/umount',path])!=0) return fail(busy);
+	}
+	if (guard_id(key) && system(['/bin/umount',path])!=0) return fail(busy);
+	if (fs.lstat(path) && !fs.rmdir(path)) return fail(failed);
+	if (!fs.unlink(journal(key))) return fail(failed);
+	return {ok:true};
+}
+
+function start(part,password) {
+	if (!capable()) return fail(unavailable);
+	let entry=resolve_local(part?.disk,part?.key), v=entry?.volume;
+	if (!v || !v.path || index(v.path,'/mnt/')!=0) return fail('请先挂载外接分区');
+	let key=id(v), previous=load_record(key);
+	if (previous) return fail('此分区已有共享，请先关闭');
+	if (v.protected || !v.dev) return fail('此分区受保护，无法共享');
+	let hash=nt_password(password);if (!hash) return fail(invalid);
+	let network=lan();if (!network) return fail(unsafe);
+	if (!fs.stat('/run/ksmbd.lock') && system([service,'start'])!=0) return fail('无法启动 SMB 服务');
+	let source=fs.readfile(conf), groups=sections(source);
+	if (!locked_to_lan(groups,network)) return fail(unsafe);
+	if (!directory(records) || !directory(pins)) return fail(failed);
+	let r={key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),name:'USB-'+v.id+'-'+substr(key,0,6),
+		user:'usb_'+substr(key,0,10),readonly:!!v.readonly}, data=fs.readfile(db);
+	if (!isolated(groups,r.name,r.user)) return fail(broad);
+	let account=r.user+':'+hash;r.fingerprint=digest.sha256(account);
+	if (length(credentials(fs.readfile('/etc/passwd'),r.user))) return fail(occupied);
+	if (fs.lstat(journal(key)) || fs.lstat(proxy(key)) || length(credentials(data,r.user)) ||
+		index(lc(source),'['+lc(r.name)+']')>=0 || listed(r.name)!==false) return fail(occupied);
+	if (!replace_file(journal(key),null,sprintf('%J',r),0600)) return fail(failed);
+	let path=proxy(key), result=fail(failed);
+	if (fs.mkdir(path,0000) &&
+		system(['/bin/mount','-t','tmpfs','-o','ro,size=4k,mode=000,nodev,nosuid,noexec','myluci-smb-'+key,path])==0 &&
+		guard_id(key) && system(['/bin/mount','-o','bind',v.path,path])==0) {
+		r.mount=bind_id(path,v.dev);
+		if (r.mount && same_dir(path,v.path) && resolve_local(v.disk,v.key)?.volume?.path===v.path &&
+			system(['/bin/mount','-o','remount,bind,nodev,nosuid,noexec'+(v.readonly?',ro':''),path])==0 &&
+			replace_file(journal(key),fs.readfile(journal(key)),sprintf('%J',r),0600) &&
+			replace_file(db,data,(data ?? '')+(data && substr(data,-1)!='\n'?'\n':'')+account+'\n',0600) &&
+			replace_file(conf,source,source+snippet(r),0644) && reload() && wait_list(r.name,true))
+			return {ok:true};
+	}
+	let cleanup=teardown(r);return cleanup.ok ? result : cleanup;
+}
+
+export function share_status(part) {
+	let key=part?.key ? id(part) : '', r=key ? load_record(key) : null;
+	let ok=!!capable(), network=ok ? lan() : null, host=network?.address;
+	let url=r && host ? 'smb://'+(index(host,':')>=0?'['+host+']':host)+'/'+r.name : null;
+	let source=r ? fs.readfile(conf) : null, groups=sections(source);
+	let account=r ? credentials(fs.readfile(db),r.user) : [];
+	let active=!!(r && r.mount && guard_id(key) && bind_id(proxy(key),r.dev)===r.mount &&
+		length(account)==1 && digest.sha256(account[0])===r.fingerprint && locked_to_lan(groups,network) &&
+		isolated(groups,r.name,r.user) && fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0);
+	let reason=r && !active ? inactive : (!ok ? unavailable : (!network ? unsafe : null));
+	return {available:ok && !!network,enabled:!!r,active:!!active,user:r?.user ?? ('usb_'+substr(key,0,10)),
+		name:r?.name,url:active ? url : null,reason};
+};
+export function share_enable(part,password) { return locked(()=>start(part,password)); };
+export function share_disable(part) {
+	return locked(()=>{
+		let r=part?.key ? load_record(id(part)) : null;
+		return r ? teardown(r) : {ok:true};
+	});
+};
+function attachment(r) {
+	let m=match(r?.disk ?? '',/^(sd[a-z]+):([0-9]+)$/);
+	return m ? trim(fs.readfile('/sys/class/block/'+m[1]+'/diskseq') ?? '') : null;
+}
+function is_attached(r) {return attachment(r)===split(r.disk,':')[1];}
+
+// The timer reads tiny metadata only. Mount-table or daemon changes, a removal,
+// and boot trigger full reconciliation in a background task.
+export function share_watch_stamp() {
+	if (!guarded(fs.lstat(records),'directory')) return null;
+	let keys=filter(fs.lsdir(records) ?? [],k=>match(k,/^[0-9a-f]{20}$/));
+	if (!length(keys)) return null;
+	let items=[boot_id()], table=split(fs.readfile('/proc/self/mountinfo') ?? '','\n');
+	for (let path in [conf,db,'/run/ksmbd.lock']) {
+		let st=fs.stat(path);push(items,[st?.ino,st?.mtime,st?.size]);
+	}
+	for (let k in sort(keys)) {
+		let r=load_record(k);
+		if (r) push(items,[k,attachment(r),guard_id(k,table),bind_id(proxy(k),r.dev,table)]);
+	}
+	return sprintf('%J',items);
+};
+export function share_cleanup() {
+	if (!guarded(fs.lstat(records),'directory')) return {ok:true};
+	return locked(()=>{
+		for (let key in fs.lsdir(records) ?? []) {
+			let r=load_record(key);if (!r) continue;
+			let same=r.boot===boot_id() && is_attached(r);
+			let v=same ? resolve_local(r.disk,r.volume)?.volume : null, source=fs.readfile(conf), groups=sections(source);
+			let account=credentials(fs.readfile(db),r.user);
+			if (v?.path && r.mount && guard_id(key) && bind_id(proxy(key),r.dev)===r.mount &&
+				locked_to_lan(groups,lan()) && isolated(groups,r.name,r.user) &&
+				length(account)==1 && digest.sha256(account[0])===r.fingerprint &&
+				fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0) continue;
+			let result=teardown(r);if (!result.ok) return result;
+		}
+		return {ok:true};
+	});
+};

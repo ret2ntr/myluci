@@ -36,6 +36,9 @@ function face(size,text) {
 	}
 	return fonts[key];
 }
+export function text_width(text,size) {
+	return lv.text_width(face(size,text),text);
+};
 export function set_text(widget,text,size) {
 	widget.style({text_font:face(size ?? 15,text ?? '')});
 	widget.text(text ?? '');

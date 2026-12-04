@@ -9,7 +9,7 @@ import { name_length, MAX_NAME_CHARS } from '../lib/panel_name.uc';
 import { wifi_key_valid } from '../lib/ap_config.uc';
 
 const count = 5;
-let ctx, is_name, device_name, accept, pad, mode_button, limit, empty_prompt, limit_message;
+let ctx, is_name, device_name, generic, accept, pad, mode_button, limit, empty_prompt, limit_message;
 let preview, status, composition, previous, next, candidates = [], remaining;
 let visibility, password_error;
 let value = '', reading = '', page = 0, pinyin = false, dict, finished = false;
@@ -32,7 +32,7 @@ function input_length(s) {
 function draw_password() {
 	let shown=visibility.revealed;
 	let text=shown ? value : substr('****************',0,min(length(value),16));
-	password_text(preview,text || t('输入新密码'),shown && !!length(value),15);
+	password_text(preview,text || empty_prompt,shown && !!length(value),15);
 }
 
 function clear_draft() {
@@ -115,10 +115,10 @@ function key(ch) {
 function finish() {
 	if (finished) return;
 	if (pinyin && length(reading)) {update(t('请先选字或删除拼音'));return;}
-	if (is_name && !length(value)) {update(device_name ? t('请输入屏幕名称') : t('请输入热点名称'));return;}
+	if (is_name && !generic && !length(value)) {update(device_name ? t('请输入屏幕名称') : t('请输入热点名称'));return;}
 	if (device_name && input_length(value)<0) {update(t('名称包含无效字符'));return;}
 	if (is_name && input_length(value)>limit) {update(limit_message);return;}
-	if (!is_name && (ctx.params.require_key || length(value)) && !wifi_key_valid(value,ctx.params.hex_psk)) {
+	if (!generic && !is_name && (ctx.params.require_key || length(value)) && !wifi_key_valid(value,ctx.params.hex_psk)) {
 		update(ctx.params.hex_psk ? t('输入 8 至 63 字节或 64 位十六进制密码') : t('密码须为 8 至 63 字节'));
 		return;
 	}
@@ -141,11 +141,12 @@ function toggle_mode() {
 function build(parent,context) {
 	ctx=context;
 	device_name=ctx.params?.kind=='device_name';
-	is_name=device_name || ctx.params?.kind=='ssid';
+	generic=ctx.params.kind=='text' || ctx.params.kind=='secret';
+	is_name=device_name || ctx.params.kind=='ssid' || ctx.params.kind=='text';
 	accept=ctx.params?.accept;
-	limit=device_name ? MAX_NAME_CHARS : (is_name ? 32 : (ctx.params?.hex_psk ? 64 : 63));
-	empty_prompt=device_name ? t('输入屏幕名称') : t('输入热点名称');
-	limit_message=device_name ? t('名称最多 %d 个字符',limit) :
+	limit=generic ? (ctx.params.max_bytes ?? 255) : device_name ? MAX_NAME_CHARS : (is_name ? 32 : (ctx.params?.hex_psk ? 64 : 63));
+	empty_prompt=generic ? ctx.params.title : (is_name ? (device_name ? t('输入屏幕名称') : t('输入热点名称')) : t('输入新密码'));
+	limit_message=generic ? t('最多 %d 字节',limit) : device_name ? t('名称最多 %d 个字符',limit) :
 		(is_name ? t('名称最多 32 字节') : t('密码最多 %d 字节',limit));
 	value=is_name ? (ctx.params.value ?? '') : '';
 	header(parent,ctx.params.title ?? (device_name ? t('新名称') : (is_name ? t('热点名称') : t('连接密码'))));

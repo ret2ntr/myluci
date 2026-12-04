@@ -13,6 +13,7 @@ import { state, sampler_init, sampler_awake } from 'lvgl.sampler';
 import { sources_new, DEFAULTS as SYSTEM_DEFAULTS } from 'lvgl.sources';
 import { ui_build, view_status, view_goto, view_open,
 	 view_back } from './lib/console_view.uc';
+import { watch_shares } from './lib/storage_share_watch.uc';
 import { loader_init, page_load, pages_load } from 'lvgl.loader';
 import { runtime_init, runtime_start, runtime_wake,
 	 settings } from './lib/console_runtime.uc';
@@ -93,6 +94,7 @@ lv.refresh();
 boot_applet_retire();
 
 runtime_start();
+watch_shares();
 
 ubus.listener('network.interface', function() {
 	wan_device_read();

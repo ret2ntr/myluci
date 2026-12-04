@@ -15,6 +15,7 @@ function refresh() {
 	}
 	item('语言 / Language',language()=='en'?'English':'简体中文',() => ctx.open('panel_language',{}));
 	item(t('设备名称'),read_name().name,() => ctx.open('panel_name',{}),{tag:t('编辑')});
+	item(t('存储'),t('本地硬盘、共享与网络挂载'),() => ctx.open('storage',{}));
 	item(t('设备登录密码'),t('root · SSH 与网页管理'),() => ctx.open('admin_password',{}),{tag:t('修改')});
 	if ('brightness' in available)
 		item(t('屏幕亮度'),sprintf('%d%%',ctx.brightness.get()),() => ctx.go_root('brightness'));

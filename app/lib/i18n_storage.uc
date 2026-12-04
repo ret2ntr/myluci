@@ -1,0 +1,48 @@
+'use strict';
+import { EN as LOCAL } from './storage_local_en.uc';
+import { EN as REMOTE } from './storage_remote_en.uc';
+import { EN as SHARES } from './storage_share_en.uc';
+
+export const EN = {
+	...LOCAL,...REMOTE,...SHARES,
+	'已用 %s':'Used %s', '共享已失效，请关闭后重新开启。':'Share inactive. Turn it off, then enable it again.',
+	'存储':'Storage', '本地硬盘、共享与网络挂载':'USB drives, shares and network mounts',
+	'内置存储':'Internal storage', '网络硬盘':'Network drives', 'USB 硬盘':'USB drive',
+	'可用 %s / 共 %s':'%s free of %s', '已挂载 %d 个网络硬盘':'Mounted drives: %d',
+	'%s · %d 个分区':'%s · partitions: %d', '最多 %d 字节':'Limit: %d bytes',
+	'插入 USB 硬盘后会在这里显示。':'Connect a USB drive to see it here.',
+	'挂载本地硬盘需要 block-mount。':'Install block-mount to mount USB drives.',
+	'无法读取存储信息':'Could not read storage details', '正在读取存储…':'Reading storage…',
+	'未知格式':'Unknown format', '已挂载':'Mounted', '未挂载':'Unmounted',
+	'安全弹出':'Eject safely', '确认弹出':'Confirm eject', '卸载所有分区':'Unmount all partitions',
+	'请先关闭这块硬盘上的 SMB 共享':'Turn off SMB sharing for this drive first.',
+	'所有分区已卸载，可以拔出硬盘。':'All partitions unmounted. You can unplug the drive.',
+	'操作失败，请刷新后重试':'Operation failed. Refresh and retry.',
+	'正在处理…':'Working…', '没有检测到这块硬盘':'Drive disconnected',
+	'将卸载这块硬盘上的所有分区。请先结束文件传输。':'Finish file transfers before unmounting all partitions.',
+	'请先关闭共享或其他正在使用此盘的服务，再弹出。':'Turn off sharing and services using this drive before ejecting.',
+	'没有检测到这个分区':'Partition disconnected', '分区已挂载':'Partition mounted',
+	'SMB 共享已开启':'SMB sharing enabled', 'SMB 共享已关闭':'SMB sharing disabled',
+	'共享密码':'Share password', '系统正在使用这个分区。':'The system is using this partition.',
+	'挂载分区':'Mount partition', '挂载位置':'Mount point', '只读':'Read only', '读写':'Read/write',
+	'可用空间':'Free space', '已用空间':'Used space', '共享用户名':'Share username',
+	'关闭 SMB 共享':'Turn off SMB sharing', '开启 SMB 共享':'Turn on SMB sharing',
+	'本次连接共享，设置独立密码':'Share this attachment with its own password',
+	'共享仅用于本次连接，重启或弹出后需重新开启。':'Enable sharing again after rebooting or ejecting.',
+	'共享密码为 8 至 64 个可打印字符。':'Use 8 to 64 printable characters for the share password.',
+	'此分区无法共享':'Sharing unavailable for this partition', '硬盘分区':'Partition',
+	'正在卸载…':'Unmounting…', '网络硬盘已卸载':'Network drive unmounted',
+	'需要组件 %s':'Requires %s', '选择协议':'Select protocol', '卸载网络硬盘':'Unmount network drive',
+	'请先结束文件传输':'Finish file transfers first', '返回列表':'Back to drives',
+	'连接网络硬盘':'Connect a network drive', '选择协议，输入服务器地址':'Select a protocol and enter its address',
+	'当前没有已挂载的网络硬盘':'No network drives mounted.', '服务器地址':'Server address',
+	'端口':'Port', '远程路径':'Remote path', '用户名':'Username', '密码':'Password', '共享名':'Share name',
+	'正在连接…':'Connecting…', '正在读取 SSH 主机密钥…':'Reading the SSH host key…',
+	'网络硬盘已挂载':'Network drive mounted', '返回网络硬盘':'Back to network drives',
+	'请与服务器管理员核对此 SSH 指纹。':'Check this SSH fingerprint with the server administrator.',
+	'信任并连接':'Trust and connect', '主机名或 IP 地址':'Hostname or IP address', '必填':'Required',
+	'匿名':'Guest', '未填写':'Empty', '访问方式':'Access mode',
+	'HTTP 仅供匿名访问；有密码时请选择 HTTPS。':'HTTP supports guest access. Use HTTPS for password login.',
+	'重启后需重新连接，密码不会保存。':'Reconnect after a reboot. Passwords last only for this session.',
+	'请选择协议':'Choose a protocol'
+};
