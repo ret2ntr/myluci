@@ -21,6 +21,7 @@ const reserved_user='此名称属于系统或现有账户，请换一个用户�
 const edit_active='请先关闭共享再修改用户名';
 const busy='请先在电脑上断开此共享，再重试';
 const remount='请重新挂载网络硬盘再共享';
+const password_pending='共享密码更新待确认，请刷新';
 function fail(error) { return {ok:false,error}; }
 
 function capable() { return type(digest.md4)=='function' && fs.access(control,'x') && fs.access(service,'x') && fs.access('/usr/bin/timeout','x'); }
@@ -243,7 +244,8 @@ function wait_list(name,wanted) {
 function teardown(r) {
 	let key=r.key, source=fs.readfile(conf), block=snippet(r), path=proxy(key);
 	let data=fs.readfile(db), lines=split(data ?? '','\n');
-	let kept=filter(lines,line => index(lc(line),r.user+':')!=0 || digest.sha256(line)!==r.fingerprint);
+	let kept=filter(lines,line => index(lc(line),r.user+':')!=0 ||
+		!(digest.sha256(line) in [r.fingerprint,r.next_fingerprint]));
 	let changed=length(kept)!=length(lines);
 	// Revoke our exact credential first. Even a stalled daemon or an open file
 	// cannot leave it in the persistent database for another attachment.
@@ -329,17 +331,22 @@ function start_remote(item,password) {
 export function share_recorded(part) {
 	return !!(part?.key && load_record(id(part)));
 };
+// Editors need only the publication and edit generation, never a password hash.
+function password_revision(r) {
+	return r.key+':'+r.mount+':'+(r.password_changes ?? 0);
+}
 function status(r,user,can_customize,reason) {
 	let ok=!!capable(), network=ok ? lan() : null, host=network?.address;
 	let url=r && host ? 'smb://'+(index(host,':')>=0?'['+host+']':host)+'/'+r.name : null;
 	let source=r ? fs.readfile(conf) : null, groups=sections(source);
 	let account=r ? credentials(fs.readfile(db),r.user) : [];
+	if (r?.next_fingerprint) reason ??= password_pending;
 	let active=!!(r && !reason && valid_pin(r) &&
 		length(account)==1 && digest.sha256(account[0])===r.fingerprint && locked_to_lan(groups,network) &&
 		isolated(groups,r.name,r.user) && fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0);
 	reason ??= r && !active ? inactive : (!ok ? unavailable : (!network ? unsafe : null));
 	return {available:ok && !!network && !reason,enabled:!!r,active:!!active,user,can_customize,
-		name:r?.name,url:active ? url : null,reason};
+		name:r?.name,url:active ? url : null,revision:active ? password_revision(r) : null,reason};
 }
 export function share_status(part) {
 	let key=part?.key ? id(part) : '', r=key ? load_record(key) : null;
@@ -351,6 +358,51 @@ export function share_remote_status(item) {
 	if (r && r.number!==item?.number) return status(null,null,false,occupied);
 	if (r && !current_remote(r)) reason=inactive;
 	return status(r,key ? 'nas-'+item.id : null,false,reason);
+};
+
+// Before changing the DB, journal both permitted fingerprints. Recovery can
+// complete the transaction from whichever credential survived an interruption.
+function finish_password(r,fingerprint) {
+	let next={...r};
+	delete next.next_fingerprint;
+	if (fingerprint!==r.fingerprint) {
+		next.fingerprint=fingerprint;
+		next.password_changes=(r.password_changes ?? 0)+1;
+	}
+	return replace_file(journal(r.key),sprintf('%J',r),sprintf('%J',next),0600);
+}
+function write_credential(user,before,after) {
+	let data=fs.readfile(db), lines=split(data ?? '','\n'), account=credentials(data,user);
+	if (length(account)!=1 || account[0]!==before) return false;
+	lines[index(lines,before)]=after;
+	return replace_file(db,data,join('\n',lines),0600);
+}
+function password_change(r,password,revision) {
+	if (!r || r.boot!==boot_id() || revision!==password_revision(r)) return fail(occupied);
+	if (!status(r,r.user,false,null).active) return fail(r.next_fingerprint ? password_pending : inactive);
+	let hash=nt_password(password);if (!hash) return fail(invalid);
+	let account=credentials(fs.readfile(db),r.user);
+	if (length(account)!=1 || digest.sha256(account[0])!==r.fingerprint) return fail(occupied);
+	let before=account[0], after=r.user+':'+hash;
+	if (before===after) return {ok:true};
+	let pending={...r,next_fingerprint:digest.sha256(after)};
+	if (!replace_file(journal(r.key),sprintf('%J',r),sprintf('%J',pending),0600)) return fail(occupied);
+	if (!write_credential(r.user,before,after)) {
+		return fail(finish_password(pending,r.fingerprint) ? occupied : password_pending);
+	}
+	if (reload() && wait_list(r.name,true))
+		return finish_password(pending,pending.next_fingerprint) ? {ok:true} : fail(password_pending);
+	if (write_credential(r.user,after,before) && reload() && wait_list(r.name,true) &&
+		finish_password(pending,r.fingerprint)) return fail(failed);
+	return fail(password_pending);
+}
+export function share_set_password(part,password,revision) {
+	return locked(()=>{
+		let v=resolve_local(part?.disk,part?.key)?.volume, r=v ? load_record(id(v)) : null;
+		if (!v?.path || !r || r.disk!==v.disk || r.volume!==v.key || r.dev!==v.dev ||
+			!same_dir(proxy(r.key),v.path)) return fail(occupied);
+		return password_change(r,password,revision);
+	});
 };
 export function share_set_username(part,name) {
 	return locked(()=>{
@@ -408,6 +460,13 @@ function remote_operation(fn) {
 export function share_remote_enable(item,password) {
 	return remote_operation(()=>start_remote(item,password));
 };
+export function share_remote_set_password(item,password,revision) {
+	return remote_operation(()=>{
+		let key=network_share_key(item?.id), r=key ? load_record(key) : null;
+		if (!r || r.remote!==item.id || r.number!==item.number || !current_remote(r)) return fail(occupied);
+		return password_change(r,password,revision);
+	});
+};
 export function share_remote_disable(item) {
 	return remote_operation(()=>{
 		let key=network_share_key(item?.id), r=key ? load_record(key) : null;
@@ -429,7 +488,7 @@ export function share_watch_stamp() {
 	}
 	for (let k in sort(keys)) {
 		let r=load_record(k);
-		if (r) push(items,[k,r.remote ? !!current_remote(r) : attachment(r),valid_pin(r,table)]);
+		if (r) push(items,[k,r.remote ? !!current_remote(r) : attachment(r),valid_pin(r,table),!!r.next_fingerprint]);
 	}
 	return sprintf('%J',items);
 };
@@ -443,10 +502,15 @@ export function share_cleanup() {
 				(is_attached(r) && !!resolve_local(r.disk,r.volume)?.volume?.path));
 			let source=fs.readfile(conf), groups=sections(source);
 			let account=credentials(fs.readfile(db),r.user);
+			let fingerprint=length(account)==1 ? digest.sha256(account[0]) : null;
 			if (attached && valid_pin(r) &&
 				locked_to_lan(groups,lan()) && isolated(groups,r.name,r.user) &&
-				length(account)==1 && digest.sha256(account[0])===r.fingerprint &&
-				fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0) continue;
+				fingerprint && fingerprint in [r.fingerprint,r.next_fingerprint] &&
+				fs.stat('/run/ksmbd.lock') && index(source ?? '',snippet(r))>=0) {
+				if (r.next_fingerprint && !(reload() && wait_list(r.name,true) && finish_password(r,fingerprint)))
+					pending ??= fail(password_pending);
+				continue;
+			}
 			let result=teardown(r);
 			if (!result.ok) pending ??= result;
 		}

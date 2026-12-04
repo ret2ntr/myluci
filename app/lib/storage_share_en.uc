@@ -1,6 +1,12 @@
 'use strict';
 export const EN = {
 	'SMB 共享':'SMB sharing',
+	'设置共享密码':'Set share password', '修改共享密码':'Change share password',
+	'共享密码已更新':'Share password updated',
+	'共享密码更新待确认，请刷新':'Password update pending. Refresh to check.',
+	'电脑下次连接时使用新密码':'New connections use the updated password',
+	'待开启，返回列表后清除':'Ready to enable. Cleared when you leave.',
+	'点此设置，8 至 64 个字符':'Tap to set an 8–64 character password',
 	'选择要共享给局域网的硬盘':'Choose USB or network drives to share on your LAN',
 	'已共享':'Shared', '未共享':'Not shared', '共享已中断':'Interrupted',
 	'网络挂载已变化，请返回列表重新选择。':'The mount changed. Select it again from the list.',

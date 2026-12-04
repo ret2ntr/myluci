@@ -26,7 +26,7 @@ function group() {
 }
 
 function input_length(s) {
-	return device_name ? name_length(s) : length(s);
+	return device_name || ctx.params.max_chars ? name_length(s) : length(s);
 }
 
 function draw_password() {
@@ -117,6 +117,7 @@ function finish() {
 	if (pinyin && length(reading)) {update(t('请先选字或删除拼音'));return;}
 	if (is_name && !generic && !length(value)) {update(device_name ? t('请输入屏幕名称') : t('请输入热点名称'));return;}
 	if (device_name && input_length(value)<0) {update(t('名称包含无效字符'));return;}
+	if (generic && ctx.params.min_chars && input_length(value)<ctx.params.min_chars) {update(limit_message);return;}
 	if (is_name && input_length(value)>limit) {update(limit_message);return;}
 	if (!generic && !is_name && (ctx.params.require_key || length(value)) && !wifi_key_valid(value,ctx.params.hex_psk)) {
 		update(ctx.params.hex_psk ? t('输入 8 至 63 字节或 64 位十六进制密码') : t('密码须为 8 至 63 字节'));
@@ -144,9 +145,9 @@ function build(parent,context) {
 	generic=ctx.params.kind=='text' || ctx.params.kind=='secret';
 	is_name=device_name || ctx.params.kind=='ssid' || ctx.params.kind=='text';
 	accept=ctx.params?.accept;
-	limit=generic ? (ctx.params.max_bytes ?? 255) : device_name ? MAX_NAME_CHARS : (is_name ? 32 : (ctx.params?.hex_psk ? 64 : 63));
+	limit=generic ? (ctx.params.max_chars ?? ctx.params.max_bytes ?? 255) : device_name ? MAX_NAME_CHARS : (is_name ? 32 : (ctx.params?.hex_psk ? 64 : 63));
 	empty_prompt=generic ? ctx.params.title : (is_name ? (device_name ? t('输入屏幕名称') : t('输入热点名称')) : t('输入新密码'));
-	limit_message=generic ? t('最多 %d 字节',limit) : device_name ? t('名称最多 %d 个字符',limit) :
+	limit_message=generic ? (ctx.params.length_error ?? t('最多 %d 字节',limit)) : device_name ? t('名称最多 %d 个字符',limit) :
 		(is_name ? t('名称最多 32 字节') : t('密码最多 %d 字节',limit));
 	value=is_name ? (ctx.params.value ?? '') : '';
 	header(parent,ctx.params.title ?? (device_name ? t('新名称') : (is_name ? t('热点名称') : t('连接密码'))));

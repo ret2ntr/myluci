@@ -51,20 +51,39 @@ function state_color(state) {
 	return state=='已共享' ? C.mint : (state=='共享已中断' ? C.gold : C.muted);
 }
 
+function volume_row(disk,v,name) {
+	let info=(name!=v.id ? v.id+' · ' : '')+(v.fs || t('未知格式'))+' · '+size_text(v.size);
+	list.item(name,info,open_volume(disk.key,v.key),t(v.state),state_color(v.state));
+}
+
+function usb_rows(disks) {
+	list.section(t('本地 USB 硬盘'));
+	if (!length(disks)) list.note(t('插入 USB 硬盘后会在这里显示。'));
+	let groups=[],counts={};
+	for (let disk in disks) {
+		if (length(disk.volumes)==1) {
+			let v=disk.volumes[0];
+			volume_row(disk,v,v.label || disk.model || v.id);
+		} else {
+			push(groups,disk);
+			let name=disk.model || disk.id;
+			counts[name]=(counts[name] ?? 0)+1;
+		}
+	}
+	for (let disk in groups) {
+		let name=disk.model || disk.id;
+		list.section(counts[name]>1 ? name+' · '+disk.id : name);
+		for (let v in disk.volumes) volume_row(disk,v,v.label || v.id);
+	}
+}
+
 function draw(snapshot) {
 	let next=sprintf('%J',snapshot);
 	if (next===stamp) return;
 	stamp=next;
 	list.clear();
 	if (!snapshot) {list.note(t('无法读取存储信息'),C.gold);return;}
-	if (!length(snapshot.disks)) list.note(t('插入 USB 硬盘后会在这里显示。'));
-	for (let disk in snapshot.disks) {
-		list.section(disk.model && disk.model!=disk.id ? disk.id+' · '+disk.model : disk.id);
-		for (let v in disk.volumes) {
-			let info=(v.label ? v.id+' · ' : '')+(v.fs || t('未知格式'))+' · '+size_text(v.size);
-			list.item(v.label || v.id,info,open_volume(disk.key,v.key),t(v.state),state_color(v.state));
-		}
-	}
+	usb_rows(snapshot.disks);
 	list.section(t('网络硬盘'));
 	if (!length(snapshot.network)) list.note(t('当前没有已挂载的网络硬盘'));
 	for (let item in snapshot.network) {
