@@ -2,9 +2,9 @@
 import * as lv from 'lv';
 import { C, box, label, header } from '../lib/console.uc';
 import { qr_payload } from '../lib/qr.uc';
-import { lookup_net } from '../lib/wifi_view.uc';
+import { lookup_net, network_caption } from '../lib/wifi_view.uc';
 
-let ctx,plate,code,caption,blank,drawn;
+let ctx,plate,code,caption,context_label,blank,drawn;
 function refresh() {
 	let n=lookup_net(ctx.state,ctx.params);
 	let payload=n?.up?qr_payload(n):null;
@@ -12,10 +12,12 @@ function refresh() {
 	if (payload && drawn!==payload) code.qr_update(payload);
 	drawn=payload;
 	caption.text(n?.ssid ?? '');
+	context_label.text(n?network_caption(ctx.state,n):'');
 	if (!payload) blank.text(n?'热点已关闭':'热点已移除');
 }
 function build(parent,context) {
 	ctx=context;header(parent,'扫码连接');
+	context_label=label(parent,141,12,139,21,'',13,C.muted);
 	plate=box(parent,74,42,172,172,0xffffff,0);
 	code=lv.qrcode(plate);
 	code.qr_size(142);

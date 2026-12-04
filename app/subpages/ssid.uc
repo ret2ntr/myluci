@@ -4,17 +4,17 @@ import { C, box, header, label, row, scroller } from '../lib/console.uc';
 import { get_ap } from '../lib/ap_config.uc';
 import { mlo_state } from '../lib/ap_mlo.uc';
 import { power, notice } from '../lib/ap_form.uc';
-import { band_of, identity, lookup_net, security, switch_record } from '../lib/wifi_view.uc';
+import { network_caption, identity, lookup_net, security, switch_record } from '../lib/wifi_view.uc';
 let ctx,body,shown,revealed=false,message='',pass;
 function refresh() {
 	let n=lookup_net(ctx.state,ctx.params);
 	let active=!!n?.up;
 	if (!active) revealed=false;
 	// A sampled station count changes independently of network credentials.
-	let ap=n?get_ap(n.section):null;
+	let ap=n?.section?get_ap(n.section):null;
 	let managed_mlo=n?.section=='panel_mlo_ap';
 	let enabled=ap?ap.enabled:(managed_mlo?mlo_state().enabled:active);
-	let status=n?band_of(n,ctx.state)+' · '+security(n)+' · '+(active?'广播中':'未广播'):'';
+	let status=n?network_caption(ctx.state,n)+' · '+security(n)+' · '+(active?'广播中':'未广播'):'';
 	let stamp=sprintf('%J',[status,enabled,n?.ssid,!!n?.key,message,revealed]);
 	if (stamp==shown) {
 		if (pass && revealed) pass.text(n.key);

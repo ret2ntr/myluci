@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as ubus from 'ubus';
 import * as uci from 'uci';
 import { sha256 } from 'digest';
-import { channel_options } from './ap_config.uc';
+import { channel_options, wifi_key_valid } from './ap_config.uc';
 
 const pkg = 'wireless';
 const section = 'panel_mlo_ap';
@@ -19,7 +19,8 @@ function lookup_radio(radio) {
 	let caps = channel_options(id,band,ch,radio.htmode);
 	return {
 		phy: ubus.call({object:'iwinfo',method:'phyname',data:{section:id}})?.phyname,
-		usable: !caps.error && (ch in caps.channels) && (radio.htmode in caps.htmodes)
+		usable: !caps.error && (ch in caps.channels) && (radio.htmode in caps.htmodes),
+		error: caps.error
 	};
 }
 
@@ -29,7 +30,7 @@ function radio_state(s, lookup) {
 	if (disabled) reason = 'Radio is disabled';
 	else if (!match(s.htmode ?? '', /^EHT[0-9]+$/)) reason = 'Choose a Wi-Fi 7 EHT mode';
 	else if (!live.phy || s.radio == null) reason = 'No multi-radio PHY';
-	else if (!live.usable) reason = 'No usable channel for ' + band_names[band];
+	else if (!live.usable) reason = live.error ?? ('No usable channel for ' + band_names[band]);
 	return {id, band, htmode:s.htmode, disabled, phy:live.phy, index:s.radio,
 		available:!reason, reason};
 }
@@ -70,7 +71,7 @@ export function mlo_state(cursor, lookup) {
 		}
 	}
 	return {exists, enabled:exists && !flag(s.disabled), ssid:exists ? (s.ssid ?? '') : '',
-		has_key:exists && !!length(s.key), devices, radios, revision:revision(s), conflict:!!s && !exists};
+		has_key:exists && wifi_key_valid(s.key,false), devices, radios, revision:revision(s), conflict:!!s && !exists};
 };
 
 function field_valid(value, low, high) {
@@ -112,7 +113,7 @@ export function stage_mlo(c, draft, lookup, expected) {
 	let state = mlo_state(c, lookup);
 	let name = draft.ssid ?? state.ssid, key = draft.key || old?.key;
 	if (!field_valid(name,1,32)) return 'SSID must be 1 to 32 bytes';
-	if (!field_valid(key,8,63)) return 'Use an 8 to 63 byte password';
+	if (!wifi_key_valid(key,false)) return 'Use an 8 to 63 byte password';
 	let devices = draft.devices ?? state.devices;
 	let error = validate_links(state.radios,devices,draft.enabled);
 	if (error) return error;

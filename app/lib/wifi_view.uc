@@ -1,52 +1,121 @@
 'use strict';
+import * as uci from 'uci';
 import { C, label, row } from './console.uc';
-import { band_title, localized } from './ap_form.uc';
+import { band_title, localized, enable_hotspot } from './ap_form.uc';
 import { get_ap, save_ap } from './ap_config.uc';
 import { mlo_state, save_mlo } from './ap_mlo.uc';
 
 // Keep each BSS separate: equal network names can have different passwords.
 export function wifi_records(state) {return state.bss ?? [];};
+function find_record(records,params) {
+	let found;
+	for (let n in records) {
+		if (params.section) {
+			if (n.section!=params.section) continue;
+		} else {
+			if (n.ssid!=params.ssid || (params.ifname && n.ifname!=params.ifname)) continue;
+			if (params.radio && sprintf('%J',n.radio)!=sprintf('%J',params.radio)) continue;
+		}
+		if (found) return null;
+		found=n;
+	}
+	return found;
+}
 export function lookup_net(state,params) {
-	let fallback;
-	for (let n in wifi_records(state)) {
-		if (params.section) {if (n.section==params.section) return n;}
-		else if (n.ssid==params.ssid) {if (n.up) return n; fallback ??= n;}
-	}
-	return fallback;
+	return find_record(wifi_records(state),params);
 };
-export function identity(n) {return {section:n.section,ssid:n.ssid};};
-export function band_of(n,state) {
-	if (n.band) return n.band;
-	let devices=type(n.radio)=='array'?n.radio:[n.radio], bands=[];
-	for (let dev in devices) {
-		let band=state.radios?.[dev]?.config?.band;
-		if (band) push(bands,band_title(band));
+export function identity(n) {
+	if (n.section) return {section:n.section,ssid:n.ssid};
+	return {ssid:n.ssid,ifname:n.ifname,radio:n.radio};
+};
+
+function format_bands(raw,mlo) {
+	let bands=[];
+	for (let band in raw) {
+		let name=band_title(band);
+		if (name && !(name in bands)) push(bands,name);
 	}
-	return length(bands)?join(' + ',bands):'无线热点';
+	let desc=length(bands)?join(' + ',sort(bands)):'频段未知';
+	return mlo?'MLO · '+desc:desc;
+}
+export function mlo_band(m) {
+	let bands=[];
+	for (let r in m.radios) if (r.id in m.devices) push(bands,r.band);
+	return format_bands(bands,true);
+};
+export function band_of(n,state,cursor) {
+	let c=cursor ?? uci.cursor();
+	let cfg=n.section?c.get_all('wireless',n.section):null;
+	let configured=cfg?.device, devices=type(configured)=='array'?[...configured]:(configured?[configured]:[]);
+	if (!length(devices)) {
+		if (type(n.radio)=='array') devices=[...n.radio];
+		else if (n.radio) push(devices,n.radio);
+		// Running status can associate several MLO links with one AP section.
+		if (n.section) for (let dev,radio in state.radios)
+			for (let iface in radio.interfaces)
+				if (iface.section==n.section && !(dev in devices)) push(devices,dev);
+	}
+	let mlo=length(devices)>1 || cfg?.mlo in ['1','on','yes','true'] || cfg?.mld!=null || cfg?.mld_addr!=null;
+	if (!mlo && n.band) return format_bands([n.band],false);
+	let bands=[];
+	for (let dev in devices)
+		push(bands,c.get('wireless',dev,'band') ?? state.radios?.[dev]?.config?.band);
+	if (n.band) push(bands,n.band);
+	return format_bands(bands,mlo);
+};
+
+// The band distinguishes most equal SSIDs. On the same band, display the
+// actual UCI section as well, so edits and switches can be traced to that AP.
+export function describe_aps(items) {
+	for (let item in items) {
+		let same_name=false,same_band=false;
+		for (let other in items) {
+			if (other===item || other.ssid!=item.ssid) continue;
+			same_name=true;
+			if (other.band==item.band) same_band=true;
+		}
+		let radio=type(item.radio)=='array'?join(' + ',item.radio):item.radio;
+		item.discriminator=same_band?(item.section || item.ifname || radio || '配置不明确'):'';
+		item.caption=item.band+(item.discriminator?' · '+item.discriminator:'');
+		let prefix=same_name?((index(item.band,'MLO · ')==0?'MLO':item.band)+' · '):'';
+		item.title=prefix+(item.ssid || '未命名热点');
+	}
+	return items;
+};
+export function editable_records(aps,mlo) {
+	let items=map(aps,ap => ({...ap,section:ap.id,band:format_bands([ap.band],false)}));
+	if (mlo?.exists) push(items,{id:'panel_mlo_ap',section:'panel_mlo_ap',ssid:mlo.ssid,
+		band:mlo_band(mlo),mlo:true,enabled:mlo.enabled});
+	return describe_aps(items);
 };
 export function security(n) {
 	return n.security=='Open'?'开放网络':(n.security || '未知加密');
+};
+export function network_records(state,cursor) {
+	let c=cursor ?? uci.cursor();
+	return describe_aps(map(wifi_records(state),n => ({
+		ssid:n.ssid,section:n.section,ifname:n.ifname,radio:n.radio,band:band_of(n,state,c),
+		params:identity(n),up:n.up,security:security(n),clients:n.clients ?? 0
+	})));
+};
+export function network_caption(state,n) {
+	return find_record(network_records(state),identity(n))?.caption ?? '频段未知';
 };
 
 // Read-only network and sharing lists refresh only when visible information changes.
 export function net_list(ctx,body,share) {
 	let drawn;
 	return () => {
-		let items=[];
-		for (let n in wifi_records(ctx.state)) {
-			if (share && !n.up) continue;
-			push(items,{params:identity(n),band:band_of(n,ctx.state),up:n.up,
-				security:security(n),clients:n.clients ?? 0});
-		}
+		let items=filter(network_records(ctx.state),n => !share || n.up);
 		let stamp=sprintf('%J',items);
 		if (stamp==drawn) return;
 		drawn=stamp;body.clean();
 		for (let i=0;i<length(items);i++) {
 			let item=items[i];
-			let detail=item.band+' · '+item.security;
+			let detail=item.caption+' · '+item.security;
 			if (!share && item.up) detail+=' · '+item.clients+' 台设备';
-			row(body,ctx,i*51,item.params.ssid,detail,
-				() => ctx.open(share?'qr':'ssid',item.params),{h:47,
+			row(body,ctx,i*51,item.title,detail,
+				() => ctx.open(share?'qr':'ssid',item.params),{h:47,full_detail:true,
 					tag:share?'显示码':(item.up?'广播中':'已关闭'),tone:item.up?C.mint:C.muted});
 		}
 		if (!length(items)) {
@@ -61,20 +130,22 @@ export function switch_record(ctx,id,on,report) {
 	if (id=='panel_mlo_ap') {
 		let m=mlo_state();
 		if (!m.exists) {report('此 MLO 配置请在 LuCI 管理');return;}
-		let msg=save_mlo({enabled:on},m);
-		report(msg?localized(msg):'');
+		function apply_mlo(patch) {
+			let msg=save_mlo(patch,m);
+			report(msg?localized(msg):'');
+		}
+		if (on && !m.has_key)
+			ctx.open('ap_text',{kind:'key',title:'设置连接密码',require_key:true,submit_label:'启用',
+				accept:key => apply_mlo({enabled:true,key})});
+		else ctx.defer(() => apply_mlo({enabled:on}));
 		return;
 	}
 	let ap=get_ap(id);
 	if (!ap) {report('此无线配置请在 LuCI 管理');return;}
-	function apply(confirmed) {
-		let result=save_ap(id,{enabled:on,allow_open:confirmed},ap);
+	function apply(patch) {
+		let result=save_ap(id,patch,ap);
 		report(result.ok?localized(result.warning ?? ''):localized(result.error));
 	}
-	if (on && ap.encryption in ['none','owe']) {
-		ctx.open('ap_pick',{title:'启用免密热点',options:[
-			{label:'保持关闭',detail:'返回后可在热点设置中设密码',value:false},
-			{label:'允许免密连接',detail:ap.ssid,value:true}
-		],value:null,accept:v => {if (v) apply(true);}});
-	} else ctx.defer(() => apply(false));
+	if (on) enable_hotspot(ctx,ap,apply,'启用');
+	else ctx.defer(() => apply({enabled:false}));
 };

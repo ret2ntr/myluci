@@ -15,6 +15,6 @@ OpenWrt 的两个软件包记录了上述源码版本与许可证。设备上的
 
 `app/fonts/console-*.bin` 由 **Noto Sans CJK SC Medium** 转换，`app/fonts/ssid-*.bin` 由 **Noto Sans CJK SC Regular** 转换。原字体版权为 © 2014–2021 Adobe，许可证为 **SIL Open Font License 1.1**。发布的字体经过字符筛选、位图转换和行高调整。`console-coverage.txt` 记录界面字体实际包含的非 ASCII 字符。[随字体附带的版权声明与许可证](app/fonts/OFL.txt) · [Noto CJK Sans 2.004](https://github.com/notofonts/noto-cjk/tree/Sans2.004)
 
-## 拼音字表
+## 拼音字表与中文地区名称
 
-`app/lib/pinyin/characters.json` 使用 ICU 78.3 的 `Han-Latin`、`Simplified-Traditional` 转写数据生成，再按小屏使用场景调整候选字顺序和部分多音字读音。Unicode 数据采用 **Unicode License v3**，版权归 Unicode, Inc.（2016–2025）所有。仓库保留 ICU 发行版随附的完整许可与第三方声明。[随字表附带的许可证](app/lib/pinyin/UNICODE-LICENSE) · [ICU 78.3 上游许可证](https://github.com/unicode-org/icu/blob/release-78.3/LICENSE)
+`app/lib/pinyin/characters.json` 使用 ICU 78.3 的 `Han-Latin`、`Simplified-Traditional` 转写数据生成，再按小屏使用场景调整候选字顺序和部分多音字读音。`app/subpages/wireless_country.uc` 的中文地区名也来自 ICU 78.3。Unicode 数据采用 **Unicode License v3**，版权归 Unicode, Inc.（2016–2025）所有。仓库保留 ICU 发行版随附的完整许可与第三方声明。[随字表附带的许可证](app/lib/pinyin/UNICODE-LICENSE) · [ICU 78.3 上游许可证](https://github.com/unicode-org/icu/blob/release-78.3/LICENSE)

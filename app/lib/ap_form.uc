@@ -7,6 +7,27 @@ const band_names = {'2g':'2.4 GHz','5g':'5 GHz','6g':'6 GHz'};
 export const security_names = {none:'开放网络',owe:'开放增强 · OWE',psk2:'WPA2 个人',
 	'sae-mixed':'WPA2 / WPA3 兼容',sae:'WPA3 个人'};
 export function band_title(band) { return band_names[band] ?? band; };
+// Stage the switch and credentials together only after the user finishes.
+export function enable_hotspot(ctx,ap,accept,submit_label) {
+	function enter_key(encryption) {
+		ctx.open('ap_text',{kind:'key',title:'设置连接密码',require_key:true,
+			hex_psk:encryption=='psk2',submit_label,
+			accept:key => accept({enabled:true,encryption,key})});
+	}
+	if (ap.encryption in ['none','owe'] && !ap.allow_open) {
+		ctx.open('ap_pick',{title:'启用热点',options:[
+			{value:'private',label:'设置连接密码',detail:'使用 WPA 加密保护连接'},
+			{value:'open',label:'允许免密连接',detail:ap.ssid+' · '+band_title(ap.band)}
+		],value:null,accept:v => {
+			if (v=='private') return () => enter_key(ap.band=='6g'?'sae':'sae-mixed');
+			if (v=='open') accept({enabled:true,allow_open:true});
+		}});
+	} else if (ap.encryption in ['psk2','sae','sae-mixed'] && !ap.has_key)
+		enter_key(ap.encryption);
+	else
+		ctx.defer(() => accept({enabled:true}));
+};
+
 export function width_title(mode) {
 	let m=match(mode ?? '',/^(HT|VHT|HE|EHT)(20|40|80|160|320)$/);
 	if (!m) return mode;
@@ -54,6 +75,8 @@ const errors = {
 	'Choose a bandwidth for this radio':'请选择此频段支持的带宽',
 	'Channel and bandwidth unavailable':'此信道和带宽不能组合使用',
 	'No usable channel at this width':'当前带宽下没有可用信道',
+	'All channels disabled by the radio':'全部信道已禁用，请核对无线地区设置',
+	'Radio cannot initiate a hotspot on this band':'当前无线规则不允许在此频段开启热点',
 	'Radio capabilities unavailable':'无法读取频段能力',
 	'Could not stage hotspot settings':'热点设置写入失败',
 	'Cannot save hotspot':'热点设置保存失败',

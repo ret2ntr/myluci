@@ -5,6 +5,7 @@ import { C, box, header, label, act } from '../lib/console.uc';
 import { keyboard } from '../lib/panel_keyboard.uc';
 import { password_toggle, password_text } from '../lib/panel_controls.uc';
 import { name_length, MAX_NAME_CHARS } from '../lib/panel_name.uc';
+import { wifi_key_valid } from '../lib/ap_config.uc';
 
 const count = 5;
 let ctx, is_name, device_name, accept, pad, mode_button, limit, empty_prompt, limit_message;
@@ -52,7 +53,7 @@ function update(message) {
 		draw_password();
 	}
 	remaining.text(sprintf('%d/%d',size,limit));
-	pad.show(true,'完成',false,pinyin);
+	pad.show(true,ctx.params.submit_label ?? '完成',false,pinyin);
 	if (!is_name) return;
 	mode_button.label.text(pinyin?'英文':'拼音');
 
@@ -116,6 +117,10 @@ function finish() {
 	if (is_name && !length(value)) {update(device_name ? '请输入屏幕名称' : '请输入热点名称');return;}
 	if (device_name && input_length(value)<0) {update('名称包含无效字符');return;}
 	if (is_name && input_length(value)>limit) {update(limit_message);return;}
+	if (!is_name && (ctx.params.require_key || length(value)) && !wifi_key_valid(value,ctx.params.hex_psk)) {
+		update(ctx.params.hex_psk ? '输入 8 至 63 字节或 64 位十六进制密码' : '密码须为 8 至 63 字节');
+		return;
+	}
 	finished=true;
 	accept?.(value);
 	clear_draft();

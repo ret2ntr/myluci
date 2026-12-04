@@ -18,6 +18,16 @@ function is_mlo(s) {
 	return s['.name'] == 'panel_mlo_ap' || flag(s.mlo) || s.mld != null ||
 		s.mld_addr != null || (type(s.device) == 'array' && length(s.device) > 1);
 }
+function text_valid(s,min,max) {
+	if (type(s) != 'string' || length(s) < min || length(s) > max) return false;
+	for (let i = 0; i < length(s); i++)
+		if (ord(s,i) < 32 || ord(s,i) == 127) return false;
+	return true;
+}
+export function wifi_key_valid(key,hex_psk) {
+	return text_valid(key,8,63) || (!!hex_psk && type(key)=='string' && !!match(key,/^[0-9a-fA-F]{64}$/));
+};
+
 function model(s,c,rev) {
 	if (!s || s['.type'] != 'wifi-iface' || s.mode != 'ap' || is_mlo(s)) return null;
 	let radio = type(s.device) == 'array' ? s.device[0] : s.device;
@@ -26,7 +36,8 @@ function model(s,c,rev) {
 	return {id:s['.name'],ssid:s.ssid ?? '',radio,band:r.band,enabled:!flag(s.disabled),
 		radio_enabled:!flag(r.disabled),hidden:flag(s.hidden) || flag(s.ignore_broadcast_ssid),
 		isolate:flag(s.isolate) || flag(s.ap_isolate),encryption:s.encryption ?? 'none',
-		has_key:!!length(s.key),channel:r.channel ?? 'auto',htmode:r.htmode ?? '',
+		has_key:wifi_key_valid(s.key,s.encryption=='psk2'),has_passphrase:wifi_key_valid(s.key,false),
+		channel:r.channel ?? 'auto',htmode:r.htmode ?? '',
 		mlo:false,revision:rev};
 }
 
@@ -132,7 +143,11 @@ export function channel_options(radio,band,channel,htmode,facts) {
 		if (any) push(result.htmodes,mode);
 	}
 	if (length(result.channels)) unshift(result.channels,'auto');
-	if (!length(result.channels)) result.error = 'No usable channel at this width';
+	else if (length(order) && !length(filter(order,n => !freqs[n].disabled)))
+		result.error = 'All channels disabled by the radio';
+	else if (length(order) && !length(filter(order,n => !freqs[n].disabled && !freqs[n].no_ir)))
+		result.error = 'Radio cannot initiate a hotspot on this band';
+	else result.error = 'No usable channel at this width';
 	return result;
 };
 
@@ -143,12 +158,6 @@ export function radio_options(id,cursor,draft,facts) {
 		draft?.htmode ?? ap.htmode,facts);
 };
 
-function text_valid(s,min,max) {
-	if (type(s) != 'string' || length(s) < min || length(s) > max) return false;
-	for (let i = 0; i < length(s); i++)
-		if (ord(s,i) < 32 || ord(s,i) == 127) return false;
-	return true;
-}
 function apply_ap(c,id,patch,expected,live,facts) {
 	let rev = live ? revision() : null;
 	if (length(c.changes(pkg)?.[pkg] ?? [])) return error('Apply pending wireless edits first');
@@ -183,8 +192,7 @@ function apply_ap(c,id,patch,expected,live,facts) {
 	if (patch.key != null || new_auth || starting) {
 		if (enc in ['psk2','sae','sae-mixed']) {
 			let key = patch.key ?? section.key;
-			if (!text_valid(key,8,63) && !(enc == 'psk2' && type(key) == 'string' &&
-				match(key,/^[0-9a-fA-F]{64}$/))) return error('Use an 8 to 63 byte password');
+			if (!wifi_key_valid(key,enc=='psk2')) return error('Use an 8 to 63 byte password');
 			if (patch.key != null) options.key = key;
 		}
 		else if (patch.key != null) return error('Select personal encryption first');

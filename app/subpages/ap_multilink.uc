@@ -12,9 +12,20 @@ function bands_text() {
 		if (r.id in devices) push(bands,replace(band_title(r.band),' GHz',''));
 	return length(bands)?join(' + ',bands)+' GHz':'请至少选择两个频段';
 }
-function edit_text(kind) {
+function edit_text(kind,enable_after) {
 	ctx.open('ap_text',{title:kind=='ssid'?'热点名称':'连接密码',kind,value:kind=='ssid'?name:'',
-		accept:v => {if (kind=='ssid') name=v; else key=v; message='';}});
+		require_key:!!enable_after,accept:v => {
+			if (kind=='ssid') name=v; else key=v;
+			if (enable_after) enabled=true;
+			message='';
+		}});
+}
+function set_enabled(on) {
+	if (on && !key && !original.has_key) {
+		edit_text('key',true);
+		return;
+	}
+	enabled=on;message='';ctx.defer(refresh);
 }
 function select_link(r) {
 	return () => {
@@ -53,7 +64,7 @@ refresh=function() {
 			y+=51;
 		}
 	} else {
-		power(body,ctx,y,'多链路热点',enabled,v => {enabled=v;message='';ctx.defer(refresh);});
+		power(body,ctx,y,'多链路热点',enabled,set_enabled);
 		row(body,ctx,y+44,'热点名称',name || '设置网络名称',() => edit_text('ssid'),{h:44});
 		let status=key?'新密码待保存':(original.has_key?'已设置 · 点按修改':'设置连接密码');
 		row(body,ctx,y+92,'连接密码',status,() => edit_text('key'),{h:44,tag:'WPA3'});

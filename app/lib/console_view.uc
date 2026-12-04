@@ -77,7 +77,9 @@ function make(page,parent,params,kind,opts) {
 	let ctx={...extra,...opts,state,config:page.config,params,root_entries:entries,
 		activity:() => activity?.(), defer:fn => later(entry,fn),
 		open:(name,p) => later(entry,() => nav.open(name,p)),
-		back:() => later(entry,nav.back),
+		back:after => later(entry,() => {
+			if (nav.back() && type(after)=='function') after();
+		}),
 		go_root:name => later(entry,() => nav.go(name)),
 		brightness:{get:() => brightness?.get() ?? 100,set:v => brightness?.set(v),save:() => brightness?.save()}};
 	if (kind=='lock') {

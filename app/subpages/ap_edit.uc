@@ -1,8 +1,8 @@
 'use strict';
 
-import { C, header, scroller, row, act } from '../lib/console.uc';
-import { get_ap, save_ap, radio_options } from '../lib/ap_config.uc';
-import { band_title, security_names, width_title, power, preference, notice } from '../lib/ap_form.uc';
+import { C, header, label, scroller, row, act } from '../lib/console.uc';
+import { get_ap, save_ap, radio_options, wifi_key_valid } from '../lib/ap_config.uc';
+import { band_title, security_names, width_title, power, preference, notice, enable_hotspot } from '../lib/ap_form.uc';
 
 let ctx,body,section,original,changes={},advanced=false,message='',tab;
 let refresh;
@@ -12,8 +12,13 @@ function change(key,v) {
 	else changes[key]=v;
 	message='';
 }
-function edit_text(key,title) {
-	ctx.open('ap_text',{title,kind:key,value:key=='key'?'':value(key),hex_psk:value('encryption')=='psk2',
+function key_ready() {
+	let raw_psk_allowed=value('encryption')=='psk2';
+	if ('key' in changes) return wifi_key_valid(changes.key,raw_psk_allowed);
+	return raw_psk_allowed ? original.has_key : original.has_passphrase;
+}
+function edit_text(key,title,require_key) {
+	ctx.open('ap_text',{title,kind:key,value:key=='key'?'':value(key),hex_psk:value('encryption')=='psk2',require_key,
 		accept:v => {
 			if (key=='key' && !length(v)) delete changes.key;
 			else change(key,v);
@@ -29,19 +34,13 @@ function choose_security() {
 	});
 }
 function set_enabled(on) {
-	if (on && value('encryption') in ['none','owe'] && !changes.allow_open) {
-		picker('启用热点',[
-			{value:'private',label:'设置连接密码',detail:'使用 WPA 加密保护连接'},
-			{value:'open',label:'允许免密连接',detail:'附近设备无需密码即可加入'}
-		],null,v => {
-			if (v=='private') change('encryption',original.band=='6g'?'sae':'sae-mixed');
-			else changes.allow_open=true;
-			change('enabled',true);
-		});
-		return;
-	}
-	change('enabled',on);
-	ctx.defer(refresh);
+	if (!on) {change('enabled',false);ctx.defer(refresh);return;}
+	enable_hotspot(ctx,{band:original.band,ssid:value('ssid'),encryption:value('encryption'),
+		has_key:key_ready(),allow_open:changes.allow_open},patch => {
+		if (patch.key) delete changes.allow_open;
+		for (let k,v in patch) change(k,v);
+		ctx.defer(refresh);
+	});
 }
 function choose_radio(key) {
 	let cap=radio_options(section,null,changes), channel=key=='channel';
@@ -54,6 +53,11 @@ function choose_radio(key) {
 function save() {
 	if (!original) return;
 	if (!length(changes)) {ctx.back();return;}
+	if (value('encryption') in ['psk2','sae','sae-mixed'] && !key_ready() &&
+	    ('encryption' in changes || 'key' in changes || changes.enabled)) {
+		edit_text('key','设置连接密码',true);
+		return;
+	}
 	let result=save_ap(section,changes,original);
 	if (!result?.ok) {message=result?.error ?? '热点设置保存失败';refresh();return;}
 	changes={};
@@ -66,6 +70,10 @@ refresh=function() {
 	let y=notice(body,message);
 	if (!original) {notice(body,'Hotspot unavailable');return;}
 	tab.label.text(advanced?'基本':'高级');
+	if (ctx.params.discriminator) {
+		label(body,8,y,282,22,'配置 · '+ctx.params.discriminator,15,C.muted);
+		y+=26;
+	}
 	if (advanced) {
 		preference(body,ctx,0,y,'隐藏名称',value('hidden'),toggle('hidden'));
 		preference(body,ctx,151,y,'隔离客户端',value('isolate'),toggle('isolate'));
@@ -78,8 +86,10 @@ refresh=function() {
 		row(body,ctx,y+44,'热点名称',value('ssid'),() => edit_text('ssid','热点名称'),{h:45});
 		row(body,ctx,y+93,'加密方式',security_names[value('encryption')] ?? value('encryption'),choose_security,{h:44});
 		if (value('encryption') in ['psk2','sae','sae-mixed']) {
-			let detail=changes.key?'新密码待保存':(original.has_key?'已设置 · 点按修改':'设置连接密码');
-			row(body,ctx,y+141,'连接密码',detail,() => edit_text('key','连接密码'),{h:44});
+			let ready=key_ready();
+			let detail=ready ? ('key' in changes?'新密码待保存':'已设置 · 点按修改') :
+				('key' in changes || original.has_key?'当前加密方式需要新密码':'设置连接密码');
+			row(body,ctx,y+141,'连接密码',detail,() => edit_text('key','连接密码',!ready),{h:44});
 		}
 	}
 };

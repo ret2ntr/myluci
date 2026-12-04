@@ -1,33 +1,38 @@
 'use strict';
 
-import { C, box, header, label, row, scroller } from '../lib/console.uc';
+import { C, act, box, header, label, row, scroller } from '../lib/console.uc';
 import { list_aps } from '../lib/ap_config.uc';
-import { band_title, security_names, touch } from '../lib/ap_form.uc';
+import { mlo_state } from '../lib/ap_mlo.uc';
+import { security_names } from '../lib/ap_form.uc';
+import { editable_records } from '../lib/wifi_view.uc';
 
-let ctx, list, count;
-function open_ap(id) { return () => ctx.open('ap_edit',{id}); }
+let ctx, list, count, mlo_card;
+function open_ap(ap) { return () => ctx.open('ap_edit',{id:ap.id,discriminator:ap.discriminator}); }
 function refresh() {
-	let aps=list_aps(), enabled=0, y=0;
+	// This overview needs the saved MLO links; the editor checks channel capabilities.
+	let records=editable_records(list_aps(),mlo_state(null,() => ({})));
+	let aps=filter(records,ap => !ap.mlo), m=filter(records,ap => ap.mlo)[0], enabled=0, y=0;
 	list.clean();
 	for (let ap in aps) {
 		let on=ap.enabled && ap.radio_enabled;
 		if (on) enabled++;
-		row(list,ctx,y,ap.ssid || '未命名热点',band_title(ap.band)+' · '+(security_names[ap.encryption] ?? ap.encryption),
-			open_ap(ap.id),{h:43,tag:on?'已启用':'已关闭',tone:on?C.mint:C.muted});
+		row(list,ctx,y,ap.title,ap.caption+' · '+(security_names[ap.encryption] ?? ap.encryption),
+			open_ap(ap),{h:43,full_detail:true,tag:on?'已启用':'已关闭',tone:on?C.mint:C.muted});
 		y+=46;
 	}
-	count.text(sprintf('%d / %d 已启用',enabled,length(aps)));
 	if (!length(aps)) label(list,8,12,277,26,'尚无独立热点',17,C.muted);
+	count.text(sprintf('%d / %d 已启用',enabled+(m?.enabled?1:0),length(records)));
+	mlo_card.clean();
+	row(mlo_card,ctx,0,m?m.title:'多链路热点',m?m.caption:'Wi-Fi 7 · MLO',
+		() => ctx.open('ap_multilink',{}),{h:44,full_detail:true,
+			tag:m?(m.enabled?'已启用':'已关闭'):'设置',tone:m && !m.enabled?C.muted:C.mint});
 }
 function build(parent,context) {
 	ctx=context;
 	header(parent,'热点');
-	count=label(parent,171,11,111,24,'',15,C.muted);
+	count=label(parent,111,11,104,24,'',15,C.muted);
+	act(parent,ctx,218,4,63,35,'地区',() => ctx.open('wireless_country',{}),'soft');
 	list=scroller(parent,ctx,12,46,296,136);
-	let mlo=box(parent,12,187,296,44,C.panel,9);
-	touch(mlo,ctx,() => ctx.open('ap_multilink',{}));
-	box(mlo,0,8,3,28,C.mint,1);
-	label(mlo,12,10,149,24,'多链路热点',17,C.ink);
-	label(mlo,172,12,116,21,'Wi-Fi 7 · MLO  ›',15,C.mint);
+	mlo_card=box(parent,12,187,296,44,C.bg,0);
 }
 return {build,enter:refresh};
