@@ -1,6 +1,7 @@
 'use strict';
 import { C, box, label, act, header } from '../lib/console.uc';
 import { keyboard } from '../lib/panel_keyboard.uc';
+import { password_toggle, password_text } from '../lib/panel_controls.uc';
 import { check_current, change_password, MAX_CURRENT, MAX_NEW } from '../lib/admin_password.uc';
 
 const fields = {
@@ -8,13 +9,14 @@ const fields = {
 	proposed:['2/3  新密码',sprintf('最多 %d 字节，可含空格和符号。',MAX_NEW)],
 	repeat:['3/3  确认新密码','再输入一次新密码。']
 };
-let ctx, form, heading, mask, notice, pad, previous, format;
+let ctx, form, heading, mask, notice, pad, previous, format, eye;
 let review, result_title, result_info, edit, save;
 let stage='current', old='', fresh='', typed='', count=0;
 let unicode=false, pending='';
 
 function clear_input() {
 	typed=''; count=0; unicode=false; pending='';
+	eye.reset(); mask.text(''); notice.text('');
 }
 
 function wipe() {
@@ -22,20 +24,23 @@ function wipe() {
 }
 
 function feedback(text) {
-	let help=unicode ? (pending ? sprintf('已输入 %d 位十六进制数字，点加入',length(pending)) :
-		'输入 Unicode 十六进制码位，点加入') : fields[stage][1];
+	let help=fields[stage][1];
+	if (unicode && !pending) help='输入 Unicode 十六进制码位，点加入';
+	else if (unicode) help=eye.revealed ? sprintf('当前码位 U+%s，点加入',pending) :
+		sprintf('已输入 %d 位十六进制数字，点加入',length(pending));
 	notice.text(text || help);
 	notice.style({text_color:text ? C.gold : C.muted});
 }
 
-function masked() {
-	// Only the number of entered characters is sent to LVGL.
-	mask.text(count>8 ? sprintf('********  (%d)',count) : substr('********',0,count));
+function paint_password() {
+	let hidden=count>8 ? sprintf('********  (%d)',count) : substr('********',0,count);
+	password_text(mask,eye.revealed ? typed : hidden,eye.revealed,17);
 }
 
 function paint(message) {
 	let input=stage in fields, checking=stage=='checking';
 	form.hidden(!input && !checking);
+	eye.show(input);
 	review.hidden(input || checking);
 	previous.obj.hidden(stage!='proposed' && stage!='repeat');
 	format.obj.hidden(!input);
@@ -49,7 +54,7 @@ function paint(message) {
 		return;
 	}
 	if (input) {
-		heading.text(fields[stage][0]); masked(); feedback(message);
+		heading.text(fields[stage][0]); paint_password(); feedback(message);
 		return;
 	}
 	let same=stage=='unchanged', done=stage=='done' || same, busy=stage=='saving';
@@ -67,7 +72,7 @@ function append_char(ch) {
 		feedback(sprintf('密码最多可输入 %d 字节',limit));
 		return;
 	}
-	typed+=ch; count++; masked(); feedback(null);
+	typed+=ch; count++; paint_password(); feedback(null);
 }
 
 function type_key(ch) {
@@ -79,7 +84,7 @@ function type_key(ch) {
 			while (start>0 && (ord(typed,start)&0xc0)==0x80) start--;
 			typed=substr(typed,0,start); count--;
 		}
-		masked(); feedback(null);
+		paint_password(); feedback(null);
 	} else if (unicode) {
 		if (!match(ch,/^[0-9A-Fa-f]$/)) return;
 		if (length(pending)>=6) {feedback('码位最多 6 位，可删除后重输'); return;}
@@ -123,13 +128,13 @@ function next_field() {
 		fresh=typed; stage='repeat';
 	} else {
 		if (typed!==fresh) {
-			clear_input(); masked();
+			clear_input(); paint_password();
 			feedback('两次输入不同，请重输或点上一步');
 			return;
 		}
 		stage='review';
 	}
-	clear_input(); mask.text(''); paint();
+	clear_input(); paint();
 }
 
 function go_previous() {
@@ -160,8 +165,14 @@ function build(parent,context) {
 	format=act(parent,ctx,150,4,52,33,'U+',toggle_format,'soft');
 	previous=act(parent,ctx,208,4,72,33,'上一步',go_previous,'soft');
 	form=box(parent,5,41,310,55,C.panel,5);
-	heading=label(form,7,3,139,22,'',15,C.ink);
-	mask=label(form,149,3,150,22,'',17,C.mint);
+	heading=label(form,7,3,111,22,'',15,C.ink);
+	mask=label(form,121,3,110,22,'',17,C.mint);
+	eye=password_toggle(form,ctx,235,1,71,29,() => {
+		if (stage in fields) {
+			paint_password();
+			if (unicode && pending) feedback(null);
+		}
+	});
 	notice=label(form,7,29,298,21,'',13,C.muted);
 	pad=keyboard(parent,ctx,type_key,next_field,true);
 
@@ -174,5 +185,5 @@ function build(parent,context) {
 }
 
 return {build,enter:() => {wipe(); stage='current'; paint();},leave:() => {
-	wipe(); stage='closed'; mask.text(''); notice.text('');
+	wipe(); stage='closed';
 }};

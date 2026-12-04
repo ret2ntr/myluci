@@ -3,11 +3,13 @@
 import * as fs from 'fs';
 import { C, box, header, label, act } from '../lib/console.uc';
 import { keyboard } from '../lib/panel_keyboard.uc';
+import { password_toggle, password_text } from '../lib/panel_controls.uc';
 import { name_length, MAX_NAME_CHARS } from '../lib/panel_name.uc';
 
 const count = 5;
 let ctx, is_name, device_name, accept, pad, mode_button, limit, empty_prompt, limit_message;
 let preview, status, composition, previous, next, candidates = [], remaining;
+let visibility, password_error;
 let value = '', reading = '', page = 0, pinyin = false, dict, finished = false;
 
 function pop_character(s) {
@@ -25,10 +27,30 @@ function input_length(s) {
 	return device_name ? name_length(s) : length(s);
 }
 
+function draw_password() {
+	let shown=visibility.revealed;
+	let text=shown ? value : substr('****************',0,min(length(value),16));
+	password_text(preview,text || '输入新密码',shown && !!length(value),15);
+}
+
+function clear_draft() {
+	value=''; reading='';
+	if (visibility) {
+		visibility.reset();
+		password_text(preview,'',false,15);
+		remaining.text('');
+	}
+}
+
 function update(message) {
 	let size=input_length(value);
-	let text=message ?? (is_name ? (value || empty_prompt) : (size?substr('****************',0,min(size,16)):'输入新密码'));
-	preview.text(text);
+	if (is_name) preview.text(message ?? (value || empty_prompt));
+	else {
+		preview.set({y:message ? 0 : 7});
+		password_error.text(message ?? '');
+		password_error.hidden(!message);
+		draw_password();
+	}
 	remaining.text(sprintf('%d/%d',size,limit));
 	pad.show(true,'完成',false,pinyin);
 	if (!is_name) return;
@@ -96,7 +118,7 @@ function finish() {
 	if (is_name && input_length(value)>limit) {update(limit_message);return;}
 	finished=true;
 	accept?.(value);
-	value=''; reading='';
+	clear_draft();
 	ctx.back();
 }
 
@@ -121,9 +143,9 @@ function build(parent,context) {
 		(is_name ? '名称最多 32 字节' : sprintf('密码最多 %d 字节',limit));
 	value=is_name ? (ctx.params.value ?? '') : '';
 	header(parent,ctx.params.title ?? (device_name ? '新名称' : (is_name ? '热点名称' : '连接密码')));
-	let input=box(parent,6,42,308,25,C.panel,5);
+	let input=box(parent,6,is_name ? 42 : 40,308,is_name ? 25 : 35,C.panel,5);
 	preview=label(input,7,2,241,21,'',15,C.ink);
-	remaining=label(input,252,3,53,20,'',13,C.muted);
+	remaining=label(input,252,is_name ? 3 : 7,53,20,'',13,C.muted);
 	pad=keyboard(parent,ctx,key,finish,is_name);
 	if (is_name) {
 		act(parent,ctx,145,4,65,35,'清空',() => {
@@ -140,8 +162,11 @@ function build(parent,context) {
 		},'soft');
 		for (let i=0;i<count;i++)
 			push(candidates,act(parent,ctx,40+48*i,68,45,29,'',choose_key(i),'soft'));
+	} else {
+		visibility=password_toggle(parent,ctx,202,4,78,35,draw_password);
+		password_error=label(input,7,17,240,18,'',13,C.gold);
 	}
 	update();
 }
 
-return {build,leave:() => {value='';reading='';}};
+return {build,leave:clear_draft};

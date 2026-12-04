@@ -8,16 +8,19 @@
 import * as lv from 'lv';
 import * as uloop from 'uloop';
 import { PIN_LEN } from '../lib/theme.uc';
+import { password_toggle } from '../lib/panel_controls.uc';
 import { C, box, label, act } from '../lib/console.uc';
 
 const prompt_text = '输入解锁密码';
-const dot_x = 169, dot_step = 22, dot_y = 25;
+const dot_x = 139, dot_step = 16, dot_y = 25;
 const shake = [-3,3,-2,2,0];
-let expected, unlock, prompt, dots = [], timer;
+let expected, unlock, prompt, digits, eye, dots = [], timer;
 let entered = '', shaking = false, step = 0, accepted = false;
 
 function repaint(error) {
+	digits.text(eye.revealed ? entered : '');
 	for (let i = 0; i < length(dots); i++) {
+		dots[i].hidden(eye.revealed);
 		let color = error ? C.red : (i < length(entered) ? C.mint : C.rule);
 		dots[i].style({ bg_color:color });
 	}
@@ -28,6 +31,7 @@ function shake_tick() {
 	if (step == length(shake)) {
 		entered = '';
 		shaking = false;
+		eye.show(true);
 		repaint(false);
 		return;
 	}
@@ -37,6 +41,7 @@ function shake_tick() {
 }
 
 function reset() {
+	eye.reset(); eye.show(true);
 	accepted = false;
 	shaking = false;
 	entered = '';
@@ -52,11 +57,12 @@ function digit(text) {
 		prompt.text(prompt_text);
 		prompt.style({text_color:C.ink});
 		entered += text;
-		repaint(false);
-		if (length(entered) != PIN_LEN) return;
+		if (length(entered) != PIN_LEN) { repaint(false); return; }
+		eye.reset(); eye.show(false);
 		if (entered === expected) {
 			entered = '';
 			accepted = true;
+			repaint(false);
 			unlock();
 		} else {
 			prompt.text('密码不正确');
@@ -72,6 +78,7 @@ function digit(text) {
 function erase(all) {
 	if (shaking || accepted) return;
 	entered = all ? '' : substr(entered, 0, max(0,length(entered)-1));
+	if (!length(entered)) eye.reset();
 	prompt.text(prompt_text);
 	prompt.style({text_color:C.ink});
 	repaint(false);
@@ -82,7 +89,9 @@ function build(parent, ctx) {
 	unlock = ctx.unlock;
 	box(parent, 0, 0, 320, 240, C.bg, 0);
 	box(parent, 12, 17, 4, 18, C.mint, 2);
-	prompt = label(parent, 23, 12, 143, 29, prompt_text, 17, C.ink);
+	prompt = label(parent, 23, 12, 112, 29, prompt_text, 17, C.ink);
+	digits = label(parent, dot_x, 12, 89, 29, '', 17, C.ink);
+	eye = password_toggle(parent, ctx, 235, 5, 75, 35, () => repaint(false));
 	for (let i = 0; i < PIN_LEN; i++)
 		push(dots, box(parent, dot_x+i*dot_step, dot_y, 10, 6, C.rule, 3));
 
@@ -98,4 +107,4 @@ function build(parent, ctx) {
 	timer = uloop.timer(-1, shake_tick);
 }
 
-return { needs:[], build, enter:reset, leave:() => {shaking=false; entered='';} };
+return { needs:[], build, enter:reset, leave:() => {shaking=false; entered=''; eye.reset(); eye.show(false); repaint(false);} };

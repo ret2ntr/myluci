@@ -2,6 +2,7 @@
 import * as uloop from 'uloop';
 import { C, label, set_text, act, header } from '../lib/console.uc';
 import { keyboard } from '../lib/panel_keyboard.uc';
+import { password_toggle, password_text } from '../lib/panel_controls.uc';
 import { bands, needs_key, input_error, join_network, connection } from '../lib/uplink.uc';
 import { link_text } from '../lib/panel_scan.uc';
 
@@ -21,6 +22,7 @@ const errors={
 	'Saved; start Travelmate in LuCI':'已保存，请在 LuCI 启动 Travelmate'
 };
 let ctx,t,network,details,address,field,button,pad,active,worker,poll,saved_at;
+let visibility, password_error, count;
 let secret='',phase='summary',message='';
 
 function status() {
@@ -30,16 +32,31 @@ function status() {
 	if (time()-saved_at>=60) return '已保存，等待上游网络';
 	return '已保存，正在连接…';
 }
+function draw_password() {
+	let shown=visibility.revealed;
+	let text=shown ? secret : substr('****************',0,min(length(secret),16));
+	password_text(field,text || '输入上游密码',shown && !!length(secret),15);
+}
 function render() {
 	let typing=phase=='password';
 	network.hidden(typing); details.hidden(typing); address.hidden(typing);
-	field.set({x:14,y:typing ? 48 : 140,w:292,h:27});
+	visibility.show(typing);
+	count.hidden(!typing);
+	password_error.hidden(!typing || !message);
 	pad.show(typing,typing ? '连接' : null);
 	button.obj.hidden(typing || phase!='summary' || !t.enc);
 	button.label.text(!t.ssid ? '输入网络名称' : (needs_key(t.enc) ? '输入密码' : '连接此网络'));
-	field.text(message || (typing ? ('密码  '+substr('****************',0,min(length(secret),16))+
-		sprintf('  (%d)',length(secret))) : (phase=='saving' ? '正在保存连接配置…' :
-		(phase=='saved' ? status() : (!t.enc ? '此加密方式暂不支持中继' : '')))));
+	if (typing) {
+		field.set({x:14,y:message ? 38 : 48,w:236,h:21});
+		draw_password();
+		count.text(sprintf('%d 字节',length(secret)));
+		password_error.text(message);
+	} else {
+		field.set({x:14,y:140,w:292,h:27});
+		let summary=message || (phase=='saving' ? '正在保存连接配置…' :
+			(phase=='saved' ? status() : (!t.enc ? '此加密方式暂不支持中继' : '')));
+		password_text(field,summary,false,15);
+	}
 }
 function change(ch) {
 	if (phase!='password') return;
@@ -60,10 +77,12 @@ function submit() {
 		}});
 		return;
 	}
-	if (needs_key(t.enc) && phase!='password') { phase='password'; render(); return; }
+	if (needs_key(t.enc) && phase!='password') {
+		visibility.reset(); phase='password'; message=''; render(); return;
+	}
 	let error=input_error(t,secret);
 	if (error) { message=errors[error] ?? error; render(); return; }
-	phase='saving'; message=''; render();
+	visibility.reset(); phase='saving'; message=''; render();
 	let captured=secret;
 	secret='';
 	worker=uloop.task(() => join_network(t,captured),reply => {
@@ -86,12 +105,16 @@ function build(parent,context) {
 	details=label(parent,14,87,292,24,join(' · ',info),15,C.mint);
 	address=label(parent,14,114,292,23,t.bssid || '',13,C.muted);
 	field=label(parent,14,140,292,27,'',15,C.gold);
+	count=label(parent,255,49,57,20,'',13,C.muted);
+	password_error=label(parent,14,58,280,17,'',13,C.gold);
+	visibility=password_toggle(parent,ctx,202,4,78,35,draw_password);
 	button=act(parent,ctx,12,180,296,49,'',submit,'primary');
 	pad=keyboard(parent,ctx,change,submit);
 }
 return {build,enter:() => {
 	active=true; render(); if (phase=='saved') poll_link();
 },leave:() => {
-	active=false;secret='';if (phase=='password') phase='summary';
+	active=false;secret='';visibility.reset();password_text(field,'',false,15);
+	if (phase=='password') {phase='summary';message='';}
 	poll?.cancel();poll=null;
 }};
