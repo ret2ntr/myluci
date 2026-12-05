@@ -60,6 +60,21 @@ function has_edits(c, packages) {
 	return false;
 }
 
+// Travelmate stages disabled=0 on the station while it waits for DHCP.
+// A lone toggle cannot affect the identity or credentials of a paired STA.
+function pending_toggle(c, iface, t, active_only) {
+	let edits = c.changes('wireless')?.wireless ?? [];
+	if (!iface || length(edits) != 1 || has_edits(c, ['travelmate']) || c.get('wireless', t.radio) != 'wifi-device')
+		return null;
+	let op = edits[0];
+	if (length(op) != 4 || op[0] !== 'set' || op[2] !== 'disabled' || !(op[3] in ['0','1']))
+		return null;
+	let pair = profile_pair(c, iface, t);
+	if (pair.station?.['.name'] !== op[1] || !reusable(pair, t)) return null;
+	if (active_only && (pair.uplink.enabled === '0' || c.get('travelmate','global','trm_enabled') !== '1')) return null;
+	return op[3];
+}
+
 function clean_profiles(c) {
 	let packages = ['wireless','travelmate'];
 	if (has_edits(c, packages)) return false;
@@ -71,8 +86,15 @@ function clean_profiles(c) {
 }
 
 export function has_saved_profile(t, c) {
+	let supplied = !!c;
 	c ??= uci.cursor();
-	if (target_error(t) || !clean_profiles(c)) return false;
+	if (target_error(t)) return false;
+	if (!clean_profiles(c)) {
+		let toggle = pending_toggle(c, c.get('travelmate','global','trm_iface'), t);
+		// A supplied cursor can hide earlier, already-saved deltas. Verify
+		// the durable profile with a fresh cursor before allowing this case.
+		return toggle !== null && (!supplied || has_saved_profile(t));
+	}
 	let iface = c.get('travelmate','global','trm_iface');
 	return !!(iface && c.get('wireless',t.radio) == 'wifi-device' && reusable(profile_pair(c, iface, t), t));
 };
@@ -147,6 +169,11 @@ export function save_profile(c, iface, t, key) {
 };
 
 const SERVICE = '/etc/init.d/travelmate';
+function runtime_state() {
+	try { return json(fs.readfile('/var/run/travelmate/travelmate.runtime.json')).data; }
+	catch (e) { return null; }
+}
+
 export function join_network(t, key) {
 	let lock = fs.open('/var/lock/panel-repeater.lock','a',0600);
 	if (!lock || !lock.lock('nx')) return 'Another join is in progress';
@@ -155,8 +182,11 @@ export function join_network(t, key) {
 	if (problem) return problem;
 	if (c.get('wireless',t.radio) != 'wifi-device') return 'Radio unavailable';
 	let iface = c.get('travelmate','global','trm_iface');
-	if (has_edits(c, iface ? ['wireless','travelmate'] : ['wireless','travelmate','network','firewall']))
+	if (has_edits(c, iface ? ['wireless','travelmate'] : ['wireless','travelmate','network','firewall'])) {
+		if (key === null && pending_toggle(c, iface, t, true) === '0' && runtime_state()?.travelmate_status == 'processing')
+			return 'Uplink is connecting';
 		return 'Apply pending edits in LuCI';
+	}
 	if (key === null && (!iface || !reusable(profile_pair(c, iface, t), t))) return 'Saved password unavailable';
 	if (!iface && (c.get('network','trm_wwan') || c.get('network','trm_wwan6')))
 		return 'Run interface wizard in LuCI';
@@ -183,14 +213,15 @@ export function join_network(t, key) {
 
 export function connection(t) {
 	try {
-		let rt = json(fs.readfile('/var/run/travelmate/travelmate.runtime.json')).data;
+		let rt = runtime_state();
 		if (index(rt.travelmate_status, 'connected,') == 0) {
 			let id = rt.station_id || '', first = index(id, '/'), last = rindex(id, '/');
 			let ssid = first > 0 && last > first + 1 && last < length(id) - 1 ? substr(id, first + 1, last - first - 1) : null;
 			if (t) {
 				if (ssid !== t.ssid || substr(id, 0, first) !== t.radio) return 'No wireless uplink';
 				let c = uci.cursor(), iface = c.get('travelmate','global','trm_iface');
-				if (!iface || has_edits(c, ['wireless','travelmate'])) return 'No wireless uplink';
+				if (!iface || (has_edits(c, ['wireless','travelmate']) && pending_toggle(c, iface, t) !== '0'))
+					return 'No wireless uplink';
 				let pair = profile_pair(c, iface, t);
 				// Travelmate reports the configured BSSID, or "-" for roaming.
 				if (!pair.station || !pair.uplink || pair.ambiguous || pair.station.encryption !== t.enc ||

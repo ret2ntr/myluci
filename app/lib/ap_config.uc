@@ -54,6 +54,17 @@ export function get_ap(id,cursor) {
 	return model(c.get_all(pkg,id),c,cursor ? null : revision());
 };
 
+// A station may have pending changes while Travelmate is connecting.
+export function wireless_sections_pending(c,sections) {
+	let changes = c.changes(pkg);
+	if (!changes) return true;
+	for (let edit in changes[pkg] ?? []) {
+		if (edit[1] in sections) return true;
+		if (edit[0]=='rename' && length(edit)==3 && edit[2] in sections) return true;
+	}
+	return false;
+};
+
 // Read the selected AP's secret only when its password page requests it.
 export function read_ap_key(expected,cursor) {
 	if (!expected?.id) return null;
@@ -62,7 +73,7 @@ export function read_ap_key(expected,cursor) {
 	if (!ap || !ap.has_key || !(ap.encryption in ['psk2','sae-mixed','sae']) ||
 	    ap.radio !== expected.radio || ap.ssid !== expected.ssid ||
 	    ap.encryption !== expected.encryption || ap.revision !== expected.revision ||
-	    length(c.changes(pkg)?.[pkg] ?? [])) return null;
+	    wireless_sections_pending(c,[ap.id,ap.radio])) return null;
 	return section.key;
 };
 

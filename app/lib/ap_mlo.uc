@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as ubus from 'ubus';
 import * as uci from 'uci';
 import { sha256 } from 'digest';
-import { channel_options, wifi_key_valid } from './ap_config.uc';
+import { channel_options, wifi_key_valid, wireless_sections_pending } from './ap_config.uc';
 
 const pkg = 'wireless';
 const section = 'panel_mlo_ap';
@@ -53,7 +53,7 @@ export function read_mlo_key(expected,cursor) {
 	let c = cursor ?? uci.cursor(), s = c.get_all(pkg,section);
 	if (!expected?.exists || !owns(s) || expected.revision !== revision(s) ||
 	    !(s.encryption in ['sae','sae-mixed','psk2']) || !wifi_key_valid(s.key,false) ||
-	    length(c.changes(pkg)?.[pkg] ?? [])) return null;
+	    wireless_sections_pending(c,[section,...expected.devices])) return null;
 	return s.key;
 };
 

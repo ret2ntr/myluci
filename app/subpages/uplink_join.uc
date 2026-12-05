@@ -96,7 +96,7 @@ function submit() {
 	secret='';
 	worker=uloop.task(() => join_network(target,captured),reply => {
 		worker=null;
-		if (reply=='Profile saved') {
+		if (reply=='Profile saved' || reply=='Uplink is connecting') {
 			phase='saved'; saved_at=time(); if (active) poll_link();
 		} else {
 			phase='summary';known=needs_key(target.enc) && has_saved_profile(target);message=t(errors[reply] ?? '保存失败，请重试');
