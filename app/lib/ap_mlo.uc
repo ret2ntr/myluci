@@ -49,6 +49,14 @@ function owns(s) {
 		s.panel_managed_mlo == '1';
 }
 
+export function read_mlo_key(expected,cursor) {
+	let c = cursor ?? uci.cursor(), s = c.get_all(pkg,section);
+	if (!expected?.exists || !owns(s) || expected.revision !== revision(s) ||
+	    !(s.encryption in ['sae','sae-mixed','psk2']) || !wifi_key_valid(s.key,false) ||
+	    length(c.changes(pkg)?.[pkg] ?? [])) return null;
+	return s.key;
+};
+
 export function mlo_state(cursor, lookup) {
 	let c = cursor ?? uci.cursor(), radios = [];
 	c.foreach(pkg, 'wifi-device', s => {

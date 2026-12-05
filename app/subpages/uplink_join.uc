@@ -4,7 +4,7 @@ import * as uloop from 'uloop';
 import { C, label, set_text, act, header } from '../lib/console.uc';
 import { keyboard } from '../lib/panel_keyboard.uc';
 import { password_toggle, password_text } from '../lib/panel_controls.uc';
-import { bands, needs_key, input_error, join_network, connection } from '../lib/uplink.uc';
+import { bands, needs_key, input_error, has_saved_profile, join_network, connection } from '../lib/uplink.uc';
 import { link_text } from '../lib/panel_scan.uc';
 
 const errors={
@@ -19,15 +19,16 @@ const errors={
 	'Interface setup failed':'配置中继接口失败',
 	'Missing uplink interface':'未找到中继接口',
 	'Travelmate is busy':'Travelmate 正忙，请稍后重试',
+	'Saved password unavailable':'已存密码不可用，请重新输入',
 	'Save failed. Try again':'保存失败，请重试',
 	'Saved; start Travelmate in LuCI':'已保存，请在 LuCI 启动 Travelmate'
 };
-let ctx,target,network,details,address,field,button,pad,active,worker,poll,saved_at;
+let ctx,target,network,details,address,field,button,edit_button,pad,active,worker,poll,saved_at,known;
 let visibility, password_error, count;
 let secret='',phase='summary',message='';
 
 function status() {
-	let s=connection();
+	let s=connection(target);
 	if (s=='Connected: '+target.ssid) return t('已连接 %s',target.display_name ?? target.ssid);
 	if (s=='Connecting...') return link_text(s);
 	if (time()-saved_at>=60) return t('已保存，等待上游网络');
@@ -45,8 +46,12 @@ function render() {
 	count.hidden(!typing);
 	password_error.hidden(!typing || !message);
 	pad.show(typing,typing ? t('连接') : null);
-	button.obj.hidden(typing || phase!='summary' || !target.enc);
-	button.label.text(!target.ssid ? t('输入网络名称') : (needs_key(target.enc) ? t('输入密码') : t('连接此网络')));
+	button.obj.hidden(phase!='summary' || !target.enc);
+	edit_button.obj.hidden(phase!='summary' || !known);
+	let width=known ? 182 : 296;
+	button.obj.set({w:width});button.label.set({w:width});
+	let caption=!target.ssid ? '输入网络名称' : (known ? '使用已存密码连接' : (needs_key(target.enc) ? '输入密码' : '连接此网络'));
+	button.label.text(t(caption));
 	if (typing) {
 		field.set({x:14,y:message ? 38 : 48,w:236,h:21});
 		draw_password();
@@ -55,7 +60,7 @@ function render() {
 	} else {
 		field.set({x:14,y:140,w:292,h:27});
 		let summary=message || (phase=='saving' ? t('正在保存连接配置…') :
-			(phase=='saved' ? status() : (!target.enc ? t('此加密方式暂不支持中继') : '')));
+			(phase=='saved' ? status() : (known ? t('此网络的密码已保存') : (!target.enc ? t('此加密方式暂不支持中继') : ''))));
 		password_text(field,summary,false,15);
 	}
 }
@@ -69,6 +74,10 @@ function poll_link() {
 	if (poll) return;
 	poll=uloop.interval(3000,() => { if (active && phase=='saved') field.text(status()); });
 }
+function edit_password() {
+	if (phase!='summary') return;
+	secret='';visibility.reset();phase='password';message='';render();
+}
 function submit() {
 	if (phase!='summary' && phase!='password') return;
 	if (!target.enc) return;
@@ -78,20 +87,19 @@ function submit() {
 		}});
 		return;
 	}
-	if (needs_key(target.enc) && phase!='password') {
-		visibility.reset(); phase='password'; message=''; render(); return;
-	}
-	let error=input_error(target,secret);
+	let reuse=phase=='summary' && known;
+	if (phase=='summary' && needs_key(target.enc) && !reuse) {edit_password();return;}
+	let error=reuse ? null : input_error(target,secret);
 	if (error) { message=errors[error] ? t(errors[error]) : error; render(); return; }
 	visibility.reset(); phase='saving'; message=''; render();
-	let captured=secret;
+	let captured=reuse ? null : secret;
 	secret='';
 	worker=uloop.task(() => join_network(target,captured),reply => {
 		worker=null;
 		if (reply=='Profile saved') {
 			phase='saved'; saved_at=time(); if (active) poll_link();
 		} else {
-			phase='summary'; message=t(errors[reply] ?? '保存失败，请重试');
+			phase='summary';known=needs_key(target.enc) && has_saved_profile(target);message=t(errors[reply] ?? '保存失败，请重试');
 		}
 		if (active) render();
 	});
@@ -110,10 +118,11 @@ function build(parent,context) {
 	password_error=label(parent,14,58,280,17,'',13,C.gold);
 	visibility=password_toggle(parent,ctx,202,4,78,35,draw_password);
 	button=act(parent,ctx,12,180,296,49,'',submit,'primary');
+	edit_button=act(parent,ctx,200,180,108,49,t('更换密码'),edit_password,'soft');
 	pad=keyboard(parent,ctx,change,submit);
 }
 return {build,enter:() => {
-	active=true; render(); if (phase=='saved') poll_link();
+	active=true;known=needs_key(target.enc) && has_saved_profile(target);render();if (phase=='saved') poll_link();
 },leave:() => {
 	active=false;secret='';visibility.reset();password_text(field,'',false,15);
 	if (phase=='password') {phase='summary';message='';}

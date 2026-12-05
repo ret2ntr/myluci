@@ -2,7 +2,7 @@
 import { t } from '../lib/i18n.uc';
 
 import { C, header, label, row, act, scroller } from '../lib/console.uc';
-import { mlo_state, save_mlo } from '../lib/ap_mlo.uc';
+import { mlo_state, read_mlo_key, save_mlo } from '../lib/ap_mlo.uc';
 import { band_title, width_title, power, localized, notice } from '../lib/ap_form.uc';
 
 let ctx,body,original,name='',key='',enabled=false,devices=[],links=false,tab;
@@ -67,8 +67,13 @@ refresh=function() {
 	} else {
 		power(body,ctx,y,t('多链路热点'),enabled,set_enabled);
 		row(body,ctx,y+44,t('热点名称'),name || t('设置网络名称'),() => edit_text('ssid'),{h:44});
-		let status=key?t('新密码待保存'):(original.has_key?t('已设置 · 点按修改'):t('设置连接密码'));
-		row(body,ctx,y+92,t('连接密码'),status,() => edit_text('key'),{h:44,tag:'WPA3'});
+		let status=key?t('新密码待保存'):(original.has_key?t('已设置 · 点按查看'):t('设置连接密码'));
+		row(body,ctx,y+92,t('连接密码'),status,() => {
+			let edit=() => edit_text('key',!original.has_key && !key);
+			if (!original.has_key && !key) {edit();return;}
+			ctx.open('ap_password',{stored:original.has_key,has_draft:!!key,
+				read:() => read_mlo_key(original),draft:() => key,edit});
+		},{h:44,tag:'WPA3'});
 		row(body,ctx,y+140,t('参与频段'),bands_text(),switch_tab,{h:44});
 	}
 };

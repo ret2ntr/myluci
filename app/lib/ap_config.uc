@@ -54,6 +54,18 @@ export function get_ap(id,cursor) {
 	return model(c.get_all(pkg,id),c,cursor ? null : revision());
 };
 
+// Read the selected AP's secret only when its password page requests it.
+export function read_ap_key(expected,cursor) {
+	if (!expected?.id) return null;
+	let c = cursor ?? uci.cursor(), section = c.get_all(pkg,expected.id);
+	let ap = model(section,c,cursor ? null : revision());
+	if (!ap || !ap.has_key || !(ap.encryption in ['psk2','sae-mixed','sae']) ||
+	    ap.radio !== expected.radio || ap.ssid !== expected.ssid ||
+	    ap.encryption !== expected.encryption || ap.revision !== expected.revision ||
+	    length(c.changes(pkg)?.[pkg] ?? [])) return null;
+	return section.key;
+};
+
 function live_radio(radio) {
 	let phyname = ubus.call({object:'iwinfo',method:'phyname',data:{section:radio}})?.phyname;
 	let info = ubus.call({object:'iwinfo',method:'info',data:{device:radio}});

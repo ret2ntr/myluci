@@ -2,7 +2,7 @@
 import { t } from '../lib/i18n.uc';
 
 import { C, header, label, scroller, row, act } from '../lib/console.uc';
-import { get_ap, save_ap, radio_options, wifi_key_valid } from '../lib/ap_config.uc';
+import { get_ap, read_ap_key, save_ap, radio_options, wifi_key_valid } from '../lib/ap_config.uc';
 import { band_title, security_title, width_title, power, preference, notice, enable_hotspot } from '../lib/ap_form.uc';
 
 let ctx,body,section,original,changes={},advanced=false,message='',tab;
@@ -88,9 +88,15 @@ refresh=function() {
 		row(body,ctx,y+93,t('加密方式'),security_title(value('encryption')),choose_security,{h:44});
 		if (value('encryption') in ['psk2','sae','sae-mixed']) {
 			let ready=key_ready();
-			let detail=ready ? ('key' in changes?t('新密码待保存'):t('已设置 · 点按修改')) :
+			let stored=original.has_key && original.encryption in ['psk2','sae','sae-mixed'];
+			let detail=ready ? ('key' in changes?t('新密码待保存'):t('已设置 · 点按查看')) :
 				('key' in changes || original.has_key?t('当前加密方式需要新密码'):t('设置连接密码'));
-			row(body,ctx,y+141,t('连接密码'),detail,() => edit_text('key',t('连接密码'),!ready),{h:44});
+			let edit=() => edit_text('key',t('连接密码'),!ready);
+			row(body,ctx,y+141,t('连接密码'),detail,() => {
+				if (!stored && !('key' in changes)) {edit();return;}
+				ctx.open('ap_password',{stored,has_draft:'key' in changes,
+					read:() => read_ap_key(original),draft:() => changes.key,edit});
+			},{h:44});
 		}
 	}
 };
