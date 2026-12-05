@@ -179,7 +179,11 @@ export function view_open(name,params) {
 	return true;
 };
 export function view_back() {
-	if (locked || pinning) return false;
+	if (pinning) {
+		idle?.();
+		return true;
+	}
+	if (locked) return false;
 	if (!length(stack)) {
 		if (root_name=='home') return false;
 		return select_root(length(history) ? pop(history) : (root_name in main_roots ? 'home' : 'tools'));

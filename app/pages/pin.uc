@@ -13,7 +13,7 @@ import { password_toggle } from '../lib/panel_controls.uc';
 import { C, box, label, act } from '../lib/console.uc';
 
 const prompt_text = '输入解锁密码';
-const dot_x = 139, dot_step = 16, dot_y = 25;
+const dot_x = 160, dot_step = 12, dot_y = 25;
 const shake = [-3,3,-2,2,0];
 let expected, unlock, prompt, digits, eye, dots = [], timer;
 let entered = '', shaking = false, step = 0, accepted = false;
@@ -89,9 +89,9 @@ function build(parent, ctx) {
 	expected = ctx.pin;
 	unlock = ctx.unlock;
 	box(parent, 0, 0, 320, 240, C.bg, 0);
-	box(parent, 12, 17, 4, 18, C.mint, 2);
-	prompt = label(parent, 23, 12, 112, 29, t(prompt_text), 17, C.ink);
-	digits = label(parent, dot_x, 12, 89, 29, '', 17, C.ink);
+	act(parent, ctx, 10, 5, 45, 35, t('返回'), () => ctx.back(), 'soft');
+	prompt = label(parent, 61, 13, 94, 27, t(prompt_text), 15, C.ink);
+	digits = label(parent, dot_x, 12, 72, 29, '', 17, C.ink);
 	eye = password_toggle(parent, ctx, 235, 5, 75, 35, () => repaint(false));
 	for (let i = 0; i < PIN_LEN; i++)
 		push(dots, box(parent, dot_x+i*dot_step, dot_y, 10, 6, C.rule, 3));
@@ -103,9 +103,18 @@ function build(parent, ctx) {
 	}
 	act(parent, ctx, 10, 185, 96, 41, t('清空'), () => erase(true), 'quiet');
 	act(parent, ctx, 112, 185, 96, 41, '0', digit('0'), 'soft');
-	let back = act(parent, ctx, 214, 185, 96, 41, t('删除'), () => erase(false), 'quiet');
-	back.obj.on(lv.EVENT_LONG_PRESSED, () => erase(true));
+	let erase_key = act(parent, ctx, 214, 185, 96, 41, t('删除'), () => erase(false), 'quiet');
+	erase_key.obj.on(lv.EVENT_LONG_PRESSED, () => erase(true));
 	timer = uloop.timer(-1, shake_tick);
 }
 
-return { needs:[], build, enter:reset, leave:() => {shaking=false; entered=''; eye.reset(); eye.show(false); repaint(false);} };
+function leave() {
+	timer.set();
+	shaking = false;
+	entered = '';
+	eye.reset();
+	eye.show(false);
+	repaint(false);
+}
+
+return { needs:[], build, enter:reset, leave };

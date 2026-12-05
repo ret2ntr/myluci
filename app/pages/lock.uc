@@ -78,7 +78,7 @@ function build(parent, ctx) {
 	down.clickable(false);
 	up.clickable(false);
 
-	let hint = label(parent, 14, 211, 292, 24, t('轻触屏幕唤醒'), 15, C.muted);
+	let hint = label(parent, 14, 211, 292, 24, t('轻触屏幕解锁'), 15, C.muted);
 	hint.style({text_align:lv.TEXT_ALIGN_CENTER});
 	hint.clickable(false);
 }

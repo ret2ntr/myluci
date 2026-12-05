@@ -13,7 +13,7 @@ import { init_language } from './i18n.uc';
 import { EN as SYSTEM_EN } from './i18n_system.uc';
 import { EN as WIFI_EN } from './i18n_wifi.uc';
 import { monotonic, sampler_awake } from 'lvgl.sampler';
-import { view_lock, view_wake, view_pin, activity_watch, wake_watch,
+import { view_lock, view_wake, view_pin, view_status, activity_watch, wake_watch,
 	 defer_watch, idle_watch, brightness_watch,
 	 nav_flush } from './console_view.uc';
 
@@ -210,24 +210,26 @@ function lock_enter() {
 	if (mode != ST_AWAKE)
 		return;
 
+	// Leaving the keypad returns to the visible clock for a fresh idle interval.
+	let show_clock = view_status().pin || settings.idle_mode == IDLE_ON;
 	mode = ST_LOCKED;
+	activity_mark();
 
-	if (settings.idle_mode == IDLE_BLANK)
+	if (!show_clock)
 		backlight_set(false);
 
 	view_lock();
-	sampler_awake(settings.idle_mode == IDLE_ON);
+	sampler_awake(show_clock);
 	lv.refresh();
 }
 
-function wake_run() {
+function wake_run(unlock) {
 	wake_pending = false;
-	mode = ST_AWAKE;
-
+	activity_mark();
 	sampler_awake(true);
 
-	if (!settings.pin || !view_pin())
-		view_wake();
+	if (unlock && (settings.pin ? view_pin() : view_wake()))
+		mode = ST_AWAKE;
 
 	lv.refresh();
 	backlight_set(true);
@@ -286,7 +288,7 @@ export function runtime_wake() {
 		return;
 	}
 
-	wake_run();
+	wake_run(true);
 };
 
 /**
@@ -324,7 +326,11 @@ export function runtime_start() {
 			   save: brightness_save });
 
 	timers.tick = uloop.timer(TICK_MIN_AWAKE, tick);
-	timers.wake = uloop.timer(-1, wake_run);
+	timers.wake = uloop.timer(-1, () => {
+		// The lock screen consumes the whole contact. Only a new press
+		// made while the backlight is on may advance past the clock.
+		if (wake_pending) wake_run(lit);
+	});
 	timers.nav = uloop.timer(-1, nav_flush);
 	timers.idle = uloop.interval(MS_IDLE, idle_check);
 

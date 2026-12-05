@@ -101,7 +101,7 @@ export const EN = {
 	'已锁屏': 'Locked',
 	'下载': 'Down',
 	'上传': 'Up',
-	'轻触屏幕唤醒': 'Tap to wake',
+	'轻触屏幕解锁': 'Tap to unlock',
 	'周一': 'Mon',
 	'周二': 'Tue',
 	'周三': 'Wed',
@@ -174,6 +174,7 @@ export const EN = {
 
 	// Screen PIN, administrator password and system actions
 	'输入解锁密码': 'Enter PIN',
+	'返回': 'Back',
 	'密码不正确': 'Incorrect PIN',
 	'输入当前密码': 'Enter current PIN',
 	'输入新的 6 位密码': 'Enter a new 6-digit PIN',
