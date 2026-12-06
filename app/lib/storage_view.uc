@@ -23,7 +23,13 @@ export function storage_list(parent,ctx,title,refresh) {
 	}
 	let area=scroller(parent,ctx,12,46,296,190), y=0;
 	return {
-		clear:()=>{area.clean();y=0;},
+		clear:(from_top)=>{
+			if (from_top) {
+				area.delete();
+				area=scroller(parent,ctx,12,46,296,190);
+			} else area.clean();
+			y=0;
+		},
 		section:name=>{
 			label(area,4,y+3,288,22,name,15,C.mint);
 			y+=26;

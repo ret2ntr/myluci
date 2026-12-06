@@ -18,10 +18,9 @@ function read_shares() {
 	for (let disk in local_storage().disks) {
 		let volumes=[];
 		for (let v in disk.volumes) {
-			let state=v.path ? '未共享' : '未挂载';
-			if (share_recorded(v))
-				state=recorded_state(share_status(v));
-			push(volumes,{id:v.id,key:v.key,label:v.label,fs:v.fs,size:v.size,state});
+			let share=share_recorded(v) ? share_status(v) : null;
+			let state=share ? recorded_state(share) : (v.path ? '未共享' : '未挂载');
+			push(volumes,{id:v.id,key:v.key,label:v.label,fs:v.fs,size:v.size,state,share_url:share?.url});
 		}
 		push(disks,{id:disk.id,key:disk.key,model:disk.model,volumes});
 	}
@@ -35,8 +34,9 @@ function read_shares() {
 			item.title=host+':'+item.port+path;
 			counts[item.title]=(counts[item.title] ?? 0)+1;
 			item.label=protocols[item.protocol] || item.protocol;
-			item.state='未共享';
-			if (share_remote_recorded(item)) item.state=recorded_state(share_remote_status(item));
+			let share=share_remote_recorded(item) ? share_remote_status(item) : null;
+			item.state=share ? recorded_state(share) : '未共享';
+			item.share_url=share?.url;
 		}
 		for (let item in network) item.duplicate=counts[item.title]>1;
 	}
@@ -57,7 +57,7 @@ function state_color(state) {
 
 function volume_row(disk,v,name) {
 	let info=(name!=v.id ? v.id+' · ' : '')+(v.fs || t('未知格式'))+' · '+size_text(v.size);
-	list.item(name,info,open_volume(disk.key,v.key),t(v.state),state_color(v.state));
+	list.item(name,v.share_url || info,open_volume(disk.key,v.key),t(v.state),state_color(v.state));
 }
 
 function usb_rows(disks) {
@@ -93,7 +93,7 @@ function draw(snapshot) {
 	for (let item in snapshot.network) {
 		let info=item.label+' · '+t(item.readonly ? '只读' : '读写');
 		if (item.duplicate) info+=' · '+(item.number ? '#'+item.number : substr(item.id,-8));
-		list.item(item.title,info,open_network(item),t(item.state),state_color(item.state));
+		list.item(item.title,item.share_url || info,open_network(item),t(item.state),state_color(item.state));
 	}
 }
 

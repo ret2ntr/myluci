@@ -24,6 +24,7 @@ const busy='请先在电脑上断开此共享，再重试';
 const remount='请重新挂载网络硬盘再共享';
 const password_pending='共享密码更新待确认，请刷新';
 const save_failed='无法保存共享密码，请重试', no_password='请先设置共享密码';
+const boot_save_failed='无法保存开机共享设置';
 function fail(error) { return {ok:false,error}; }
 
 function capable() { return type(digest.md4)=='function' && fs.access(control,'x') && fs.access(service,'x') && fs.access('/usr/bin/timeout','x'); }
@@ -84,6 +85,40 @@ function saved_hash(key) {
 	let hash=private_path(fs.lstat(path),'file') ? fs.readfile(path) : null;
 	return valid_hash(hash) ? hash : null;
 }
+// One small file per opted-in source. Keep the published SMB name and the
+// last handled boot together so a panel restart cannot undo a manual close.
+function boot_policy(key) {
+	if (!valid_profile(key) || !private_path(fs.lstat(profiles),'directory')) return null;
+	let path=profiles+'/'+key+'.boot';
+	if (!private_path(fs.lstat(path),'file')) return null;
+	let p;try { p=json(fs.readfile(path)); } catch (_) { return null; }
+	if (type(p?.boot)!='string' || !length(p.boot) || type(p.name)!='string') return null;
+	let valid=index(key,'usb-')==0 ? match(p.name,/^USB-sd[a-z]+[0-9]*-[a-f0-9]{6}$/) :
+		p.name==='NAS-'+substr(key,4);
+	return valid ? p : null;
+}
+function store_boot_policy(key,policy) {
+	if (!valid_profile(key) || !private_path(fs.lstat(profiles),'directory')) return false;
+	let path=profiles+'/'+key+'.boot', st=fs.lstat(path);
+	if (st && !private_path(st,'file')) return false;
+	if (!policy) return !st || fs.unlink(path);
+	let before=fs.readfile(path), after=sprintf('%J',policy);
+	return !!policy.boot && (before===after || replace_file(path,before,after,0600));
+}
+function set_autostart(key,name,enabled) {
+	if (!key) return fail('此分区没有可记忆的标识');
+	if (type(enabled)!='bool') return fail(boot_save_failed);
+	let policy=boot_policy(key);
+	if (enabled===!!policy) return {ok:true};
+	if (enabled && !saved_hash(key)) return fail(no_password);
+	return store_boot_policy(key,enabled ? {name,boot:boot_id()} : null) ? {ok:true} : fail(boot_save_failed);
+}
+function mark_boot_handled(key) {
+	let policy=boot_policy(key);
+	if (!policy) return true;
+	let boot=boot_id();
+	return policy.boot===boot || store_boot_policy(key,{name:policy.name,boot});
+}
 // The share operation lock serializes per-source profile writes and Forget.
 function save_hash(key,hash) {
 	if (!valid_profile(key) || (hash!==null && !valid_hash(hash))) return false;
@@ -100,7 +135,7 @@ function save_hash(key,hash) {
 	// deterministic private staging name lets Forget remove that copy too.
 	let staged=fs.lstat(temp);
 	if (staged && (!private_path(staged,'file') || !fs.unlink(temp))) return false;
-	if (hash===null) return !st || fs.unlink(path);
+	if (hash===null) return store_boot_policy(key,null) && (!st || fs.unlink(path));
 	let before=fs.readfile(path);
 	if (before===hash) return true;
 	let f=fs.open(temp,'wxe',0600);
@@ -118,7 +153,7 @@ function forget_profiles(device) {
 	if (!files) return false;
 	for (let file in files) {
 		if (index(file,'usb-'+device+'-')!=0) continue;
-		let key=replace(file,/\.new$/,'');
+		let key=replace(file,/\.(new|boot)$/,'');
 		if (!save_hash(key,null)) return false;
 	}
 	return true;
@@ -156,9 +191,19 @@ function lan() {
 	if (!bus) return null;
 	let s=bus.call('network.interface.lan','status',{});
 	bus.disconnect();
-	let iface=s?.l3_device ?? s?.device, address=s?.['ipv4-address']?.[0]?.address;
+	let iface=s?.l3_device ?? s?.device;
 	if (!s?.up || !match(iface ?? '',/^[a-zA-Z0-9_.:-]+$/)) return null;
-	return {iface,address:address || s?.['ipv6-address']?.[0]?.address};
+	let assigned=map(s['ipv6-prefix-assignment'] ?? [],p=>p['local-address']);
+	for (let entry in [...(s['ipv4-address'] ?? []),...(s['ipv6-address'] ?? []),...assigned]) {
+		if (!entry?.address || entry.valid===0) continue;
+		let ip=iptoarr(entry.address);
+		if (length(ip)==4 && ip[0]>0 && ip[0]!=127 && ip[0]<224)
+			return {iface,address:entry.address};
+		if (length(ip)!=16 || ip[0]==0xff || (ip[0]==0xfe && (ip[1]&0xc0)==0x80)) continue;
+		let address=arrtoip(ip);
+		if (address!='::' && address!='::1') return {iface,address};
+	}
+	return {iface,address:null};
 }
 function sections(text) {
 	let section, groups={};
@@ -394,27 +439,32 @@ function publish(r,target,password,verify_source,previous) {
 		guard_id(key) && system(['/bin/mount','-o','bind',target,path])==0)) {
 		r.mount=bind_id(path,r.dev);
 		if (r.mount && verify_source() &&
-			(previous || system(['/bin/mount','-o','remount,bind,nodev,nosuid,noexec'+(r.readonly?',ro':''),path])==0) &&
+			// Give BusyBox both paths so it remounts the data layer of the stacked mount.
+			(previous || system(['/bin/mount','-o','remount,bind,nodev,nosuid,noexec'+(r.readonly?',ro':''),target,path])==0) &&
 			valid_pin(r) &&
 			replace_file(journal(key),fs.readfile(journal(key)),sprintf('%J',r),0600) &&
 			replace_file(db,data,(data ?? '')+(data && substr(data,-1)!='\n'?'\n':'')+account+'\n',0600) &&
 			replace_file(conf,source,source+snippet(r),0644) && reload() && wait_list(r.name,true) &&
 			(!r.remote || (verify_source() && valid_pin(r)))) {
-			if (!r.profile || password==null || save_hash(r.profile,hash)) return {ok:true};
+			if (!r.profile || password==null || save_hash(r.profile,hash))
+				return mark_boot_handled(r.profile) ? {ok:true} : {ok:true,warning:boot_save_failed};
 			result=fail(save_failed);
 		}
 	}
 	let cleanup=teardown(r,!!previous);return cleanup.ok ? result : cleanup;
 }
 
-function start(part,password) {
+function usb_name(part,key) { return 'USB-'+part.id+'-'+substr(key,0,6); }
+function start(part,password,expected_profile) {
 	let entry=resolve_local(part?.disk,part?.key), v=entry?.volume;
 	if (!v || !v.path || index(v.path,'/mnt/')!=0) return fail('请先挂载外接分区');
 	let key=id(v), previous=load_record(key);
 	if (previous && (!resumable(previous) || previous.disk!==v.disk || previous.volume!==v.key)) return fail('此分区已有共享，请先关闭');
 	if ((v.protected && !(previous && v.share_pin_only)) || !v.dev) return fail('此分区受保护，无法共享');
-	let r={version:2,key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),device:disk_identity(entry.disk),profile:usb_profile(v,entry.disk),
-		name:'USB-'+v.id+'-'+substr(key,0,6),user:previous?.user ?? username(v),readonly:!!v.readonly};
+	let profile=usb_profile(v,entry.disk);
+	if (expected_profile && expected_profile!==profile) return fail(occupied);
+	let r={version:2,key,disk:v.disk,volume:v.key,dev:v.dev,boot:boot_id(),device:disk_identity(entry.disk),profile,
+		name:previous?.name || boot_policy(profile)?.name || usb_name(v,key),user:previous?.user ?? username(v),readonly:!!v.readonly};
 	return publish(r,v.path,password,()=>same_dir(proxy(key),v.path) && resolve_local(v.disk,v.key)?.volume?.path===v.path,previous);
 }
 function start_remote(item,password) {
@@ -437,7 +487,7 @@ function password_revision(r) {
 	return r.key+':'+(r.publication || r.mount)+':'+(r.password_changes ?? 0);
 }
 function password_info(info,profile) {
-	return {...info,can_remember_password:!!profile,password_saved:!!saved_hash(profile)};
+	return {...info,can_remember_password:!!profile,password_saved:!!saved_hash(profile),autostart:!!boot_policy(profile)};
 }
 function status(r,user,can_customize,reason) {
 	let ok=!!capable(), network=ok ? lan() : null, host=network?.address;
@@ -598,7 +648,17 @@ export function forget_remembered_disk(device) {
 	});
 };
 export function share_enable(part,password) { return locked(()=>start(part,password)); };
-function disable_share(r) {
+export function share_set_autostart(part,enabled) {
+	return locked(()=>{
+		let entry=resolve_local(part?.disk,part?.key), v=entry?.volume;
+		if (!v) return fail('硬盘已变化，请刷新');
+		let key=id(v), record=load_record(key);
+		return set_autostart(usb_profile(v,entry.disk),record?.name || usb_name(v,key),enabled);
+	});
+};
+function disable_share(r,profile) {
+	if (!mark_boot_handled(r?.profile || profile)) return fail(boot_save_failed);
+	if (!r) return {ok:true};
 	let migrated=remember_legacy(r,false);
 	let result=teardown(r,true);
 	if (result.ok && !migrated) result.warning='共享已关闭，但密码未能记住';
@@ -607,7 +667,7 @@ function disable_share(r) {
 export function share_disable(part) {
 	return locked(()=>{
 		let r=part?.key ? load_record(id(part)) : null;
-		return r ? disable_share(r) : {ok:true};
+		return disable_share(r,part?.key ? usb_profile(part) : null);
 	});
 };
 export function share_remote_recorded(item) { return network_share_recorded(item); };
@@ -620,6 +680,13 @@ function remote_operation(fn) {
 }
 export function share_remote_enable(item,password) {
 	return remote_operation(()=>start_remote(item,password));
+};
+export function share_remote_set_autostart(item,enabled) {
+	return remote_operation(()=>{
+		let v=resolve_remote(item?.id);
+		if (!v?.number || !same_mount(v,item)) return fail(occupied);
+		return set_autostart(network_profile(v),'NAS-'+v.id,enabled);
+	});
 };
 function edit_remote_saved(item,password,forget) {
 	return remote_operation(()=>{
@@ -642,10 +709,63 @@ export function share_remote_set_password(item,password,revision) {
 export function share_remote_disable(item) {
 	return remote_operation(()=>{
 		let key=network_share_key(item?.id), r=key ? load_record(key) : null;
-		if (!r) return network_share_recorded(item) ? fail(occupied) : {ok:true};
-		if (r.remote!==item.id || !same_mount(r,item)) return fail(occupied);
-		return disable_share(r);
+		if ((!r && network_share_recorded(item)) || (r && (r.remote!==item.id || !same_mount(r,item)))) return fail(occupied);
+		return disable_share(r,network_profile(item));
 	});
+};
+
+function pending_boots() {
+	let todo={}, boot=boot_id();
+	if (!boot || !private_path(fs.lstat(profiles),'directory')) return todo;
+	for (let file in fs.lsdir(profiles) ?? []) {
+		if (substr(file,-5)!='.boot') continue;
+		let key=substr(file,0,length(file)-5), p=boot_policy(key);
+		if (p && p.boot!==boot) todo[key]=true;
+	}
+	return todo;
+}
+export function share_autostart_pending() { return length(pending_boots())>0; };
+
+// Called under the normal publication lock; re-read the preference here so a
+// concurrent toggle or manual close takes precedence over an earlier scan.
+function restore_one(profile,key,launch) {
+	let policy=boot_policy(profile), boot=boot_id();
+	if (!boot) return fail(boot_save_failed);
+	if (!policy || policy.boot===boot) return {ok:true};
+	let r=load_record(key);
+	if (r) {
+		if (r.profile!==profile || r.boot!==boot ||
+		    (!r.closing && !status(r,r.user,false,null).active)) return fail(occupied);
+	} else {
+		let result=launch();
+		if (!result.ok) return result;
+	}
+	return mark_boot_handled(profile) ? {ok:true} : fail(boot_save_failed);
+}
+export function share_restore_autostart() {
+	let todo=pending_boots(), usb={}, failure;
+	if (length(filter(keys(todo),k=>index(k,'usb-')==0))) {
+		// A copied filesystem UUID or identical USB serial must not make the
+		// choice depend on enumeration order. Wait for an unambiguous source.
+		for (let disk in local_storage().disks) for (let v in disk.volumes) {
+			let key=usb_profile(v,disk);
+			if (key && todo[key]) usb[key]=(key in usb) ? null : v;
+		}
+	}
+	for (let profile in keys(todo)) {
+		let result;
+		if (index(profile,'usb-')==0) {
+			let v=usb[profile];
+			if (!v?.path) continue;
+			result=locked(()=>restore_one(profile,id(v),()=>start(v,null,profile)));
+		} else {
+			let v=resolve_remote(substr(profile,4));
+			if (!v?.number) continue;
+			result=remote_operation(()=>restore_one(profile,network_share_key(v.id),()=>start_remote(v,null)));
+		}
+		if (!result.ok) failure ??= result;
+	}
+	return failure ?? {ok:true};
 };
 
 // The timer reads tiny metadata only. Mount-table or daemon changes, a removal,
