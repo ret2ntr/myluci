@@ -96,6 +96,17 @@ export const EN = {
 	'%d 小时 %d 分钟': '%dh %dm',
 	'接口状态': 'Interface status',
 	'接口不可用': 'Interface unavailable',
+	'网桥链路': 'Bridge link',
+	'有链路': 'Link up',
+	'无链路': 'No link',
+	'未启用': 'Down',
+	'状态未知': 'Unknown',
+	'空网桥': 'Empty',
+	'成员端口': 'Bridge port',
+	'无成员端口': 'No bridge ports',
+	'%d 个成员端口': '%d bridge ports',
+	'逻辑接口 %s': 'Interface %s',
+	'未启动（手动）': 'Stopped (manual)',
 
 	// Lock screen and display
 	'已锁屏': 'Locked',
